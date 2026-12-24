@@ -44,7 +44,7 @@ This guide covers how `qtype_brickbuild` works and how to extend it. For what it
 | `amd/src/*.js` | `builder`, `model`, `preview`, `audio`, `sound` (see [JavaScript](#javascript)) |
 | `backup/moodle2/*` | Backup and restore |
 | `db/install.xml`, `db/upgrade.php`, `db/services.php` | Tables, upgrade steps, the web service |
-| `examples/local_brickshapes_example` | A complete plugin that adds a shape through the hook |
+| `examples/local_brickshapes_example.zip` | A complete plugin that adds a shape through the hook |
 | `tests/` | PHPUnit tests, `helper.php` (test questions `tower`, `house`, ...) and fixtures |
 
 ## Data
@@ -190,7 +190,7 @@ Moodle has no sub-plugins for question types, so shapes come in through the Hook
 
 The key is stored with each brick type, so it must never change once questions use it.
 
-`examples/local_brickshapes_example` is a complete, installable example. Copy it to `local/brickshapes_example`. Its `stairs` shape is a step on the left that is one row lower than the column on the right. It overrides only `get_cells()` and `get_body_path()`. The studs and feet follow from the cells, so a brick can rest on the step beside the taller column. To test it without installing, see `tests/fixtures/stairs.php` and `tests/shapes_test.php`, which use `$this->redirectHook()`.
+`examples/local_brickshapes_example.zip` is a complete, installable example. Unzip it to `local/brickshapes_example`. Its `stairs` shape is a step on the left that is one row lower than the column on the right. It overrides only `get_cells()` and `get_body_path()`. The studs and feet follow from the cells, so a brick can rest on the step beside the taller column. To test it without installing, see `tests/fixtures/stairs.php` and `tests/shapes_test.php`, which use `$this->redirectHook()`.
 
 A shape is free to fill any cells within its box, but it must keep two things true:
 

@@ -28,7 +28,9 @@ require_once($CFG->dirroot . '/question/type/questionbase.php');
 require_once($CFG->dirroot . '/question/type/brickbuild/questiontype.php');
 
 use qtype_brickbuild\bricks;
+use qtype_brickbuild\ldrawcolours;
 use qtype_brickbuild\model;
+use qtype_brickbuild\model3d;
 
 /**
  * Represents a brickbuild question.
@@ -51,6 +53,8 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     const GRADING_PARTIAL = 0;
     /** Grading: full marks only when the model is exactly right. */
     const GRADING_ALL_OR_NOTHING = 1;
+    /** Grading: free build, no auto-grading against a model. */
+    const GRADING_FREE = 2;
 
     /** Picture: drawn from the answer model. */
     const IMAGE_DRAWN = 0;
@@ -62,8 +66,22 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     /** Guide on the canvas: a faint outline of the whole model, where it goes. */
     const GUIDE_OUTLINE = 1;
 
-    /** Name of the response field. */
+    /** Name of the response field for 2D questions. */
     const FIELD = 'model';
+
+    /** Name of the response field for 3D questions. */
+    const FIELD_3D = 'model3d';
+
+    /** @var int 0 for the 2D interface, 1 for the 3D interface. */
+    public $buildermode = 0;
+    /** @var int 3D baseplate width in studs. */
+    public $platewidth = 8;
+    /** @var int 3D baseplate depth in studs. */
+    public $platedepth = 8;
+    /** @var int 3D maximum height in 8-LDU units. */
+    public $maxheight = 24;
+    /** @var array 3D brick types, typeno => stdClass. */
+    public $bricks3 = [];
 
     /** @var int width of the canvas in studs. */
     public $canvaswidth;
@@ -114,8 +132,38 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     /** @var model[] cleaned models, by the response string they came from. */
     protected $models = [];
 
+    /** @var model3d[] cleaned 3D models, by the response string they came from. */
+    protected $models3 = [];
+
     /**
-     * The model in a response, keeping only the bricks that could be there.
+     * Whether this question uses the 3D builder.
+     *
+     * @return bool
+     */
+    public function is_3d(): bool {
+        return (int) $this->buildermode === qtype_brickbuild::BUILDER_3D;
+    }
+
+    /**
+     * Whether this question is free build with no automatic grading.
+     *
+     * @return bool
+     */
+    public function is_free(): bool {
+        return (int) $this->gradingmode === self::GRADING_FREE;
+    }
+
+    /**
+     * The response field name for this question.
+     *
+     * @return string
+     */
+    public function field_name(): string {
+        return $this->is_3d() ? self::FIELD_3D : self::FIELD;
+    }
+
+    /**
+     * The 2D model in a response, keeping only the bricks that could be there.
      *
      * @param array $response
      * @return model
@@ -134,12 +182,51 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     }
 
     /**
+     * The 3D model in a response, keeping only the bricks that could be there.
+     *
+     * @param array $response
+     * @return model3d
+     */
+    public function get_model3d(array $response): model3d {
+        $value = trim((string) ($response[self::FIELD_3D] ?? ''));
+        if (!isset($this->models3[$value])) {
+            [$this->models3[$value]] = model3d::parse($value)->clean(
+                $this->bricks3,
+                (int) $this->platewidth,
+                (int) $this->platedepth,
+                (int) $this->maxheight,
+                (bool) $this->gravity
+            );
+        }
+        return $this->models3[$value];
+    }
+
+    /**
      * The model to build.
      *
-     * @return model
+     * @return model|model3d
      */
-    public function get_answer(): model {
+    public function get_answer() {
+        if ($this->is_3d()) {
+            return $this->get_answer3d();
+        }
         return $this->get_model([self::FIELD => (string) $this->answermodel]);
+    }
+
+    /**
+     * The 3D model to build.
+     *
+     * @return model3d
+     */
+    public function get_answer3d(): model3d {
+        [$answer] = model3d::parse((string) $this->answermodel)->clean(
+            $this->bricks3,
+            (int) $this->platewidth,
+            (int) $this->platedepth,
+            (int) $this->maxheight,
+            (bool) $this->gravity
+        );
+        return $answer;
     }
 
     /**
@@ -149,6 +236,16 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      * @return array [index in the response model => index in the answer] for each correct brick.
      */
     public function match_response(array $response): array {
+        if ($this->is_free()) {
+            return [];
+        }
+        if ($this->is_3d()) {
+            return $this->get_model3d($response)->match(
+                $this->get_answer3d(),
+                $this->positionmode == self::POSITION_ANYWHERE,
+                (bool) $this->gravity
+            );
+        }
         return $this->get_model($response)->match(
             $this->get_answer(),
             $this->positionmode == self::POSITION_ANYWHERE,
@@ -163,21 +260,50 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      * @return array [correct bricks, bricks in the answer].
      */
     public function get_num_parts_right(array $response) {
-        return [count($this->match_response($response)), $this->get_answer()->count()];
+        if ($this->is_3d()) {
+            return [count($this->match_response($response)), $this->is_free() ? 0 : $this->get_answer3d()->count()];
+        }
+        return [count($this->match_response($response)), $this->is_free() ? 0 : $this->get_answer()->count()];
     }
 
     #[\Override]
     public function get_expected_data() {
-        return [self::FIELD => PARAM_RAW_TRIMMED];
+        return [$this->field_name() => PARAM_RAW_TRIMMED];
     }
 
     #[\Override]
     public function get_correct_response() {
+        if ($this->is_free()) {
+            return [];
+        }
+        if ($this->is_3d()) {
+            return [self::FIELD_3D => $this->get_answer3d()->to_string()];
+        }
         return [self::FIELD => $this->get_answer()->to_string()];
     }
 
     #[\Override]
     public function summarise_response(array $response) {
+        if ($this->is_3d()) {
+            $model = $this->get_model3d($response);
+            if (!$model->count()) {
+                return null;
+            }
+            $parts = [];
+            foreach ($model->count_by_type() as $typeno => $count) {
+                if (!isset($this->bricks3[$typeno])) {
+                    continue;
+                }
+                $type = $this->bricks3[$typeno];
+                $colour = ldrawcolours::get($type->colour);
+                $label = $colour['name'] . ' ' . strtolower($type->name);
+                $parts[] = get_string('summarisetype', 'qtype_brickbuild', (object) ['count' => $count, 'brick' => $label]);
+            }
+            return get_string($model->count() === 1 ? 'summariseone' : 'summarise', 'qtype_brickbuild', (object) [
+                'count' => $model->count(),
+                'bricks' => implode('; ', $parts),
+            ]);
+        }
         $model = $this->get_model($response);
         if (!$model->count()) {
             return null;
@@ -197,8 +323,17 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
 
     #[\Override]
     public function classify_response(array $response) {
-        $answer = $this->get_answer();
-        if (!$this->get_model($response)->count()) {
+        if ($this->is_free()) {
+            return [];
+        }
+        if ($this->is_3d()) {
+            $answer = $this->get_answer3d();
+            $model = $this->get_model3d($response);
+        } else {
+            $answer = $this->get_answer();
+            $model = $this->get_model($response);
+        }
+        if (!$model->count()) {
             return array_fill(0, $answer->count(), question_classified_response::no_response());
         }
         $matched = array_flip($this->match_response($response));
@@ -221,6 +356,9 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      */
     #[\Override]
     public function is_gradable_response(array $response) {
+        if ($this->is_3d()) {
+            return $this->get_model3d($response)->count() > 0;
+        }
         return $this->get_model($response)->count() > 0;
     }
 
@@ -234,8 +372,14 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      */
     #[\Override]
     public function is_complete_response(array $response) {
+        if ($this->is_free()) {
+            return $this->is_gradable_response($response);
+        }
         if ($this->checkpartial) {
             return $this->is_gradable_response($response);
+        }
+        if ($this->is_3d()) {
+            return $this->get_model3d($response)->count() >= $this->get_answer3d()->count();
         }
         return $this->get_model($response)->count() >= $this->get_answer()->count();
     }
@@ -245,13 +389,22 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
         if ($this->is_complete_response($response)) {
             return '';
         }
-        $placed = $this->get_model($response)->count();
+        if ($this->is_free()) {
+            return get_string('pleasebuild', 'qtype_brickbuild');
+        }
+        if ($this->is_3d()) {
+            $placed = $this->get_model3d($response)->count();
+            $total = $this->get_answer3d()->count();
+        } else {
+            $placed = $this->get_model($response)->count();
+            $total = $this->get_answer()->count();
+        }
         if (!$placed) {
             return get_string('pleasebuild', 'qtype_brickbuild');
         }
         return get_string('pleasefinish', 'qtype_brickbuild', (object) [
             'placed' => $placed,
-            'total' => $this->get_answer()->count(),
+            'total' => $total,
         ]);
     }
 
@@ -265,6 +418,9 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      */
     #[\Override]
     public function is_same_response(array $prevresponse, array $newresponse) {
+        if ($this->is_3d()) {
+            return $this->get_model3d($prevresponse)->to_string() === $this->get_model3d($newresponse)->to_string();
+        }
         return $this->get_model($prevresponse)->to_string() === $this->get_model($newresponse)->to_string();
     }
 
@@ -277,6 +433,21 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      */
     #[\Override]
     public function clear_wrong_from_response(array $response) {
+        if ($this->is_free()) {
+            return $response;
+        }
+        if ($this->is_3d()) {
+            $right = $this->get_model3d($response)->subset(array_keys($this->match_response($response)));
+            [$right] = $right->clean(
+                $this->bricks3,
+                (int) $this->platewidth,
+                (int) $this->platedepth,
+                (int) $this->maxheight,
+                (bool) $this->gravity
+            );
+            $response[self::FIELD_3D] = $right->to_string();
+            return $response;
+        }
         $right = $this->get_model($response)->subset(array_keys($this->match_response($response)));
         [$right] = $right->clean($this->bricks, (int) $this->canvaswidth, (int) $this->canvasheight, (bool) $this->gravity);
         $response[self::FIELD] = $right->to_string();
@@ -302,6 +473,10 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
         if (!$responses) {
             return 0.0;
         }
+        if ($this->is_free()) {
+            $last = end($responses);
+            return $this->score_response($last) ? 1.0 : 0.0;
+        }
         $fraction = $this->score_response(end($responses)) - $this->penalty * (count($responses) - 1);
         return max(0.0, $fraction);
     }
@@ -316,8 +491,11 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
      * @return float
      */
     protected function score_response(array $response): float {
+        if ($this->is_free()) {
+            return $this->is_gradable_response($response) ? 1.0 : 0.0;
+        }
         [$right, $total] = $this->get_num_parts_right($response);
-        $placed = $this->get_model($response)->count();
+        $placed = $this->is_3d() ? $this->get_model3d($response)->count() : $this->get_model($response)->count();
         if ($this->gradingmode == self::GRADING_ALL_OR_NOTHING) {
             return ($right === $total && $placed === $total) ? 1.0 : 0.0;
         }
@@ -329,7 +507,11 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     public function check_file_access($qa, $options, $component, $filearea, $args, $forcedownload) {
         if (
             $component == 'qtype_brickbuild'
-                && in_array($filearea, [qtype_brickbuild::FILEAREA_IMAGE, qtype_brickbuild::FILEAREA_AUDIO])
+                && in_array($filearea, [
+                    qtype_brickbuild::FILEAREA_IMAGE,
+                    qtype_brickbuild::FILEAREA_AUDIO,
+                    qtype_brickbuild::FILEAREA_GEOMETRY,
+                ])
         ) {
             return (int) ($args[0] ?? 0) === (int) $this->id;
         }

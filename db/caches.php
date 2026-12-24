@@ -14,22 +14,22 @@
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
-namespace local_brickshapes_example\privacy;
-
 /**
- * Privacy provider for local_brickshapes_example: it stores no data.
+ * Cache definitions for qtype_brickbuild.
  *
- * @package    local_brickshapes_example
+ * @package    qtype_brickbuild
  * @copyright  2026 Marcus Green
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class provider implements \core_privacy\local\metadata\null_provider {
-    /**
-     * The language string that explains why this plugin stores no data.
-     *
-     * @return string
-     */
-    public static function get_reason(): string {
-        return 'privacy:metadata';
-    }
-}
+
+defined('MOODLE_INTERNAL') || die();
+
+$definitions = [
+    'ldraw' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => false,
+        'ttl' => 86400,
+        'staticacceleration' => true,
+    ],
+];

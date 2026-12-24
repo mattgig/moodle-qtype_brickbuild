@@ -46,6 +46,15 @@ class qtype_brickbuild_edit_form extends question_edit_form {
     protected function definition_inner($mform) {
         global $PAGE;
 
+        $mform->addElement(
+            'select',
+            'buildermode',
+            get_string('buildermode', 'qtype_brickbuild'),
+            qtype_brickbuild::get_builder_mode_options()
+        );
+        $mform->setDefault('buildermode', qtype_brickbuild::BUILDER_2D);
+        $mform->addHelpButton('buildermode', 'buildermode', 'qtype_brickbuild');
+
         $mform->addElement('header', 'helpheader', get_string('helpheader', 'qtype_brickbuild'));
         $mform->setExpanded('helpheader');
         $mform->addElement('advcheckbox', 'extrahelp', get_string('extrahelp', 'qtype_brickbuild'));
@@ -65,6 +74,7 @@ class qtype_brickbuild_edit_form extends question_edit_form {
         $mform->disabledIf('positionmode', 'guide', 'neq', qtype_brickbuild_question::GUIDE_NONE);
 
         $this->definition_bricks($mform);
+        $this->definition_bricks3($mform);
 
         $mform->addElement('header', 'canvasheader', get_string('canvasheader', 'qtype_brickbuild'));
         $mform->setExpanded('canvasheader');
@@ -86,6 +96,33 @@ class qtype_brickbuild_edit_form extends question_edit_form {
         $mform->setDefault('canvaswidth', qtype_brickbuild::DEFAULT_CANVAS_WIDTH);
         $mform->setDefault('canvasheight', qtype_brickbuild::DEFAULT_CANVAS_HEIGHT);
         $mform->addHelpButton('canvasgroup', 'canvassize', 'qtype_brickbuild');
+
+        $mform->addGroup([
+            $mform->createElement(
+                'select',
+                'platewidth',
+                get_string('platewidth', 'qtype_brickbuild'),
+                qtype_brickbuild::get_plate_width_options()
+            ),
+            $mform->createElement('static', 'by3', '', get_string('widthbyheight', 'qtype_brickbuild')),
+            $mform->createElement(
+                'select',
+                'platedepth',
+                get_string('platedepth', 'qtype_brickbuild'),
+                qtype_brickbuild::get_plate_depth_options()
+            ),
+        ], 'plategroup', get_string('platesize', 'qtype_brickbuild'), ' ', false);
+        $mform->setDefault('platewidth', qtype_brickbuild::DEFAULT_PLATE_SIZE);
+        $mform->setDefault('platedepth', qtype_brickbuild::DEFAULT_PLATE_SIZE);
+        $mform->addHelpButton('plategroup', 'platesize', 'qtype_brickbuild');
+        $mform->addElement(
+            'select',
+            'maxheight',
+            get_string('maxheight', 'qtype_brickbuild'),
+            qtype_brickbuild::get_max_height_options()
+        );
+        $mform->setDefault('maxheight', qtype_brickbuild::DEFAULT_MAX_HEIGHT);
+        $mform->addHelpButton('maxheight', 'maxheight', 'qtype_brickbuild');
 
         $mform->addElement('advcheckbox', 'gravity', get_string('gravity', 'qtype_brickbuild'));
         $mform->setDefault('gravity', 1);
@@ -119,7 +156,19 @@ class qtype_brickbuild_edit_form extends question_edit_form {
             )
         );
         $mform->addHelpButton('modelpreview', 'modelpreview', 'qtype_brickbuild');
+        $mform->addElement(
+            'static',
+            'modelpreview3d',
+            get_string('modelpreview3d', 'qtype_brickbuild'),
+            html_writer::div(
+                get_string('previewnojs', 'qtype_brickbuild'),
+                'brickbuild-model-preview',
+                ['data-region' => 'brickbuild3d-modelpreview']
+            )
+        );
+        $mform->addHelpButton('modelpreview3d', 'modelpreview3d', 'qtype_brickbuild');
         $PAGE->requires->js_call_amd('qtype_brickbuild/preview', 'init', [$this->context->id]);
+        $PAGE->requires->js_call_amd('qtype_brickbuild/preview3d', 'init', [$this->context->id]);
 
         $mform->addElement('header', 'imageheader', get_string('imageheader', 'qtype_brickbuild'));
         $mform->setExpanded('imageheader');
@@ -264,6 +313,36 @@ class qtype_brickbuild_edit_form extends question_edit_form {
     }
 
     /**
+     * Add the repeated rows of 3D brick types.
+     *
+     * @param MoodleQuickForm $mform
+     */
+    protected function definition_bricks3($mform) {
+        $mform->addElement('header', 'bricks3header', get_string('bricks3header', 'qtype_brickbuild'));
+        $mform->setExpanded('bricks3header');
+        $colours = json_encode(\qtype_brickbuild\ldrawcolours::COLOURS);
+        $mform->addElement(
+            'static',
+            'bricks3picker',
+            get_string('bricks3picker', 'qtype_brickbuild'),
+            html_writer::div(
+                html_writer::div('Loading…', 'brickbuild3d-picker-loading'),
+                'brickbuild3d-picker',
+                ['data-region' => 'brickbuild3d-picker', 'data-colours' => $colours]
+            )
+            . html_writer::tag(
+                'p',
+                get_string('bricks3pickerguide', 'qtype_brickbuild'),
+                ['class' => 'brickbuild3d-guide']
+            )
+            . html_writer::tag('noscript', get_string('bricks3noscript', 'qtype_brickbuild'))
+        );
+        $mform->addHelpButton('bricks3picker', 'bricktype3', 'qtype_brickbuild');
+        $mform->addElement('hidden', 'bricks3json', '[]');
+        $mform->setType('bricks3json', PARAM_RAW);
+    }
+
+    /**
      * The hint fields, with two that help children who cannot read the hint:
      * lock the bricks that are right, and outline the next brick.
      *
@@ -333,51 +412,132 @@ class qtype_brickbuild_edit_form extends question_edit_form {
             qtype_brickbuild::audio_file_options()
         );
         $question->questionaudio = $draftitemid;
+
+        $types3 = [];
+        if (!empty($question->options->bricks3)) {
+            foreach ($question->options->bricks3 as $typeno => $brick) {
+                $types3[] = [
+                    'typeno' => (int) $typeno,
+                    'partnumber' => (string) $brick->partnumber,
+                    'name' => (string) ($brick->name ?? ''),
+                    'colour' => (string) $brick->colour,
+                    'quantity' => (int) $brick->quantity,
+                ];
+            }
+        }
+        $question->bricks3json = json_encode($types3);
         return $question;
     }
 
     #[\Override]
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
+        $is3d = ((int) ($data['buildermode'] ?? 0)) === qtype_brickbuild::BUILDER_3D;
+        $free = ((int) ($data['gradingmode'] ?? 0)) === qtype_brickbuild_question::GRADING_FREE;
 
-        // Brick types: each one allowed, and no two the same.
-        $rows = $data['bricks'] ?? [];
-        $types = qtype_brickbuild::bricks_from_form($rows);
-        $seen = [];
-        foreach ($types as $typeno => $type) {
-            if ($error = bricks::get_type_error($type)) {
-                $errors["bricks[{$typeno}]"] = get_string($error, 'qtype_brickbuild');
-                continue;
+        if ($is3d) {
+            $json = trim((string) ($data['bricks3json'] ?? ''));
+            $rawtypes = $json !== '' ? qtype_brickbuild::bricks3_from_json($json)
+                : qtype_brickbuild::bricks3_from_form($data['bricks3'] ?? []);
+            $colouroptions = \qtype_brickbuild\ldrawcolours::get_colour_options();
+            $types = [];
+            $seen = [];
+            foreach ($rawtypes as $typeno => $type) {
+                if (!preg_match('/^[a-z0-9_.-]+$/i', $type->partnumber) || strlen($type->partnumber) > 80) {
+                    $errors['bricks3picker'] = get_string('errorpartnumber', 'qtype_brickbuild', $type->partnumber);
+                    continue;
+                }
+                if (!isset($colouroptions[(string) $type->colour])) {
+                    $errors['bricks3picker'] = get_string('errorcolour', 'qtype_brickbuild');
+                    continue;
+                }
+                $key = $type->partnumber . '/' . $type->colour;
+                if (isset($seen[$key])) {
+                    $errors['bricks3picker'] = get_string('errorduplicatetype3', 'qtype_brickbuild', $seen[$key] + 1);
+                    continue;
+                }
+                try {
+                    [$record] = qtype_brickbuild::resolve_3d_type($type);
+                } catch (\Throwable $e) {
+                    $errors['bricks3picker'] = get_string('errorpartload', 'qtype_brickbuild', $type->partnumber);
+                    continue;
+                }
+                $types[$typeno] = $record;
+                $seen[$key] = $typeno;
             }
-            $key = "{$type->shape}/{$type->width}/{$type->height}/{$type->colour}";
-            if (isset($seen[$key])) {
-                $errors["bricks[{$typeno}]"] = get_string('errorduplicatetype', 'qtype_brickbuild', $seen[$key] + 1);
+            if (!$rawtypes) {
+                $errors['bricks3picker'] = get_string('errornobricks3', 'qtype_brickbuild');
+            } else if (count($rawtypes) > qtype_brickbuild::MAX_3D_BRICK_TYPES) {
+                $errors['bricks3picker'] = get_string(
+                    'errortoomanytypes',
+                    'qtype_brickbuild',
+                    qtype_brickbuild::MAX_3D_BRICK_TYPES
+                );
             }
-            $seen[$key] = $typeno;
-        }
-        if (!$types) {
-            $errors['bricks[0]'] = get_string('errornobricks', 'qtype_brickbuild');
-        } else if (count($types) > qtype_brickbuild::MAX_BRICK_TYPES) {
-            $errors['bricks[0]'] = get_string('errortoomanytypes', 'qtype_brickbuild', qtype_brickbuild::MAX_BRICK_TYPES);
-        }
+            $width = (int) ($data['platewidth'] ?? 0);
+            $depth = (int) ($data['platedepth'] ?? 0);
+            $maxheight = (int) ($data['maxheight'] ?? 0);
+            if (
+                !isset(qtype_brickbuild::get_plate_width_options()[$width])
+                    || !isset(qtype_brickbuild::get_plate_depth_options()[$depth])
+            ) {
+                $errors['plategroup'] = get_string('errorplate', 'qtype_brickbuild');
+            } else if (!isset(qtype_brickbuild::get_max_height_options()[$maxheight])) {
+                $errors['maxheight'] = get_string('errormaxheight', 'qtype_brickbuild');
+            } else if (!$free && $types) {
+                $error = qtype_brickbuild::get_answer_model_error3d(
+                    (string) ($data['answermodel'] ?? ''),
+                    $types,
+                    $width,
+                    $depth,
+                    $maxheight,
+                    !empty($data['gravity'])
+                );
+                if ($error) {
+                    $errors['answermodel'] = $error;
+                }
+            }
+        } else {
+            // Brick types: each one allowed, and no two the same.
+            $rows = $data['bricks'] ?? [];
+            $types = qtype_brickbuild::bricks_from_form($rows);
+            $seen = [];
+            foreach ($types as $typeno => $type) {
+                if ($error = bricks::get_type_error($type)) {
+                    $errors["bricks[{$typeno}]"] = get_string($error, 'qtype_brickbuild');
+                    continue;
+                }
+                $key = "{$type->shape}/{$type->width}/{$type->height}/{$type->colour}";
+                if (isset($seen[$key])) {
+                    $errors["bricks[{$typeno}]"] = get_string('errorduplicatetype', 'qtype_brickbuild', $seen[$key] + 1);
+                }
+                $seen[$key] = $typeno;
+            }
+            if (!$types) {
+                $errors['bricks[0]'] = get_string('errornobricks', 'qtype_brickbuild');
+            } else if (count($types) > qtype_brickbuild::MAX_BRICK_TYPES) {
+                $errors['bricks[0]'] = get_string('errortoomanytypes', 'qtype_brickbuild', qtype_brickbuild::MAX_BRICK_TYPES);
+            }
 
-        $width = (int) ($data['canvaswidth'] ?? 0);
-        $height = (int) ($data['canvasheight'] ?? 0);
-        if (
-            !isset(qtype_brickbuild::get_canvas_width_options()[$width])
-                || !isset(qtype_brickbuild::get_canvas_height_options()[$height])
-        ) {
-            $errors['canvasgroup'] = get_string('errorcanvas', 'qtype_brickbuild');
-        } else if (
-            $error = qtype_brickbuild::get_answer_model_error(
-                (string) ($data['answermodel'] ?? ''),
-                $types,
-                $width,
-                $height,
-                !empty($data['gravity'])
-            )
-        ) {
-            $errors['answermodel'] = $error;
+            $width = (int) ($data['canvaswidth'] ?? 0);
+            $height = (int) ($data['canvasheight'] ?? 0);
+            if (
+                !isset(qtype_brickbuild::get_canvas_width_options()[$width])
+                    || !isset(qtype_brickbuild::get_canvas_height_options()[$height])
+            ) {
+                $errors['canvasgroup'] = get_string('errorcanvas', 'qtype_brickbuild');
+            } else if (!$free) {
+                $error = qtype_brickbuild::get_answer_model_error(
+                    (string) ($data['answermodel'] ?? ''),
+                    $types,
+                    $width,
+                    $height,
+                    !empty($data['gravity'])
+                );
+                if ($error) {
+                    $errors['answermodel'] = $error;
+                }
+            }
         }
 
         if (($data['imagesource'] ?? null) == qtype_brickbuild_question::IMAGE_UPLOADED) {

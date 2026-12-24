@@ -23,7 +23,10 @@
  */
 
 use qtype_brickbuild\bricks;
+use qtype_brickbuild\ldrawcolours;
 use qtype_brickbuild\model;
+use qtype_brickbuild\model3d;
+use qtype_brickbuild\render3d;
 
 /**
  * Generates the output for brickbuild questions.
@@ -50,14 +53,20 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
     /** Most dots shown, with extra help, for the bricks left in the tray; beyond that only the number. */
     const MAX_DOTS = 10;
 
+    /** @var array decoded 3D part geometry, by question id and typeno. */
+    protected $geometry3d = [];
+
     #[\Override]
     public function formulation_and_controls(question_attempt $qa, question_display_options $options) {
         /** @var qtype_brickbuild_question $question */
         $question = $qa->get_question();
+        if ($question->is_3d()) {
+            return $this->formulation_and_controls3d($qa, $options);
+        }
         $response = $qa->get_last_qt_data();
         $model = $question->get_model($response);
         $idprefix = $qa->get_outer_question_div_unique_id() . '-bb';
-        $showcorrectness = $options->readonly && $options->correctness;
+        $showcorrectness = $options->readonly && $options->correctness && !$question->is_free();
 
         $marks = $showcorrectness ? $question->get_model($response)->match_with_offset(
             $question->get_answer(),
@@ -73,7 +82,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             }
         }
         $locked = [];
-        $hint = $options->readonly ? null : $this->get_try_hint($qa);
+        $hint = ($options->readonly || $question->is_free()) ? null : $this->get_try_hint($qa);
         if ($hint) {
             [$right, $next] = $this->get_hint_bricks($qa);
             if ($hint->shownext && $next) {
@@ -102,7 +111,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
 
         $picture = $this->get_picture($qa);
         $drawnpicture = null;
-        if (!$picture) {
+        if (!$picture && !$question->is_free()) {
             $drawnpicture = $this->get_model_context(
                 $question,
                 $question->get_answer(),
@@ -152,6 +161,318 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 . $this->brick_counter($model->count(), $question->get_answer()->count()), 'validationerror');
         }
         return $output;
+    }
+
+    /**
+     * Rendered output for a 3D brickbuild question.
+     *
+     * @param question_attempt $qa
+     * @param question_display_options $options
+     * @return string HTML
+     */
+    protected function formulation_and_controls3d(question_attempt $qa, question_display_options $options): string {
+        /** @var qtype_brickbuild_question $question */
+        $question = $qa->get_question();
+        $response = $qa->get_last_qt_data();
+        $model = $question->get_model3d($response);
+        $idprefix = $qa->get_outer_question_div_unique_id() . '-bb3';
+        $showcorrectness = $options->readonly && $options->correctness && !$question->is_free();
+        $types = $this->get_types3d($question);
+
+        $matches = null;
+        if ($showcorrectness) {
+            [$matches] = $model->match_with_offset(
+                $question->get_answer3d(),
+                $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
+                (bool) $question->gravity
+            );
+        }
+        $picture = $this->get_picture($qa);
+        $drawnpicture = '';
+        if (!$picture && !$question->is_free()) {
+            $answer = $question->get_answer3d();
+            if ($answer->count() && $types) {
+                $drawnpicture = render3d::render(
+                    $answer,
+                    $types,
+                    [(int) $question->platewidth, (int) $question->platedepth],
+                    null,
+                    $this->get_imagealt($question)
+                );
+            }
+        }
+        $canvaslabel = $model->count()
+            ? get_string('canvaslabel', 'qtype_brickbuild', $question->summarise_response($response))
+            : get_string('canvasempty', 'qtype_brickbuild');
+        $review = '';
+        if ($options->readonly) {
+            $review = render3d::render(
+                $model,
+                $types,
+                [(int) $question->platewidth, (int) $question->platedepth],
+                $matches,
+                $canvaslabel
+            );
+        }
+        $locked = [];
+        $hint = null;
+        if (!$options->readonly) {
+            $tryhint = $this->get_try_hint($qa);
+            if ($tryhint) {
+                [$right, $next] = $this->get_hint_bricks3($qa);
+                if ($tryhint->shownext && $next) {
+                    $hint = $next;
+                }
+                if ($tryhint->lockcorrect) {
+                    $locked = $right;
+                }
+            }
+        }
+        $config = $this->get_config3d($question, $qa, $types, $locked, $hint);
+        $context = [
+            'id' => $idprefix,
+            'questiontext' => $question->format_questiontext($qa),
+            'readonly' => $options->readonly,
+            'freebuild' => $question->is_free(),
+            'pictureurl' => $picture ? $picture->out(false) : '',
+            'imagealt' => $this->get_imagealt($question),
+            'drawnpicture' => $drawnpicture,
+            'review' => $review,
+            'fieldname' => $qa->get_qt_field_name($question->field_name()),
+            'value' => $model->to_string(),
+            'config' => json_encode($config, JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}',
+            'audiourl' => $this->get_audio_url($qa),
+            'summary' => $showcorrectness ? ($question->summarise_response($response) ?? '') : '',
+            'extrahelp' => (bool) $question->extrahelp,
+            'tray' => $this->get_tray3d($question, $model),
+            'label' => $canvaslabel,
+            'canvascaption' => get_string('canvascaption', 'qtype_brickbuild'),
+            'picturecaption' => get_string('picturecaption', 'qtype_brickbuild'),
+        ];
+        $output = $this->render_from_template('qtype_brickbuild/question3d', $context);
+        if (!$options->readonly && $types) {
+            $this->page->requires->js_call_amd('qtype_brickbuild/builder3d', 'init', [$idprefix]);
+        }
+        if ($this->get_audio_url($qa)) {
+            $this->page->requires->js_call_amd('qtype_brickbuild/audio', 'init', [$idprefix]);
+        }
+        if (
+            $showcorrectness && $qa->get_state() == question_state::$gradedright
+                && $qa->get_last_step()->get_timecreated() >= time() - self::JUST_MARKED_WINDOW
+        ) {
+            $this->throw_confetti($question);
+            if ($question->extrahelp) {
+                $this->page->requires->js_call_amd('qtype_brickbuild/sound', 'play', ['right']);
+            }
+        }
+        if ($qa->get_state() == question_state::$invalid) {
+            $total = $question->is_free() ? 0 : $question->get_answer3d()->count();
+            $output .= html_writer::div($question->get_validation_error($response)
+                . $this->brick_counter($model->count(), $total), 'validationerror');
+        }
+        return $output;
+    }
+
+    /**
+     * 3D brick types with their geometry attached.
+     *
+     * @param qtype_brickbuild_question $question
+     * @return \stdClass[] typeno => type.
+     */
+    protected function get_types3d(qtype_brickbuild_question $question): array {
+        $types = [];
+        foreach ($question->bricks3 as $typeno => $type) {
+            $copy = clone $type;
+            $copy->geometry = $this->get_geometry3d($question, $typeno);
+            $copy->colourhex = ldrawcolours::get($type->colour)['hex'];
+            $types[$typeno] = $copy;
+        }
+        return $types;
+    }
+
+    /**
+     * Geometry JSON for one 3D brick type, from the question files.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param int $typeno
+     * @return array|null
+     */
+    protected function get_geometry3d(qtype_brickbuild_question $question, int $typeno): ?array {
+        $key = $question->id . ':' . $typeno;
+        if (array_key_exists($key, $this->geometry3d)) {
+            return $this->geometry3d[$key];
+        }
+        $files = get_file_storage()->get_area_files(
+            $question->contextid,
+            'qtype_brickbuild',
+            qtype_brickbuild::FILEAREA_GEOMETRY,
+            $question->id,
+            'id',
+            false
+        );
+        $geometry = null;
+        foreach ($files as $file) {
+            if ($file->get_filename() === "part-{$typeno}.json") {
+                $geometry = json_decode($file->get_content(), true);
+                break;
+            }
+        }
+        $this->geometry3d[$key] = $geometry;
+        return $geometry;
+    }
+
+    /**
+     * URL of a question's stored 3D part geometry.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param question_attempt $qa
+     * @param int $typeno
+     * @return string
+     */
+    protected function get_geometry_url(qtype_brickbuild_question $question, question_attempt $qa, int $typeno): string {
+        return moodle_url::make_pluginfile_url(
+            $question->contextid,
+            'qtype_brickbuild',
+            qtype_brickbuild::FILEAREA_GEOMETRY,
+            $qa->get_usage_id() . '/' . $qa->get_slot() . '/' . $question->id,
+            '/',
+            "part-{$typeno}.json"
+        )->out(false);
+    }
+
+    /**
+     * Configuration for the 3D builder JavaScript.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param question_attempt $qa
+     * @param \stdClass[] $types with geometry.
+     * @param string[] $locked locked brick strings.
+     * @param array|null $hint next hint brick.
+     * @return array
+     */
+    protected function get_config3d(
+        qtype_brickbuild_question $question,
+        question_attempt $qa,
+        array $types,
+        array $locked,
+        ?array $hint
+    ): array {
+        $configtypes = [];
+        foreach ($question->bricks3 as $typeno => $type) {
+            $colour = ldrawcolours::get($type->colour);
+            $configtypes[] = [
+                'typeno' => (int) $typeno,
+                'partnumber' => $type->partnumber,
+                'name' => $type->name,
+                'label' => $colour['name'] . ' ' . $type->name,
+                'colour' => $type->colour,
+                'colorhex' => $colour['hex'],
+                'quantity' => (int) $type->quantity,
+                'width' => (int) $type->width,
+                'depth' => (int) $type->depth,
+                'height' => (int) $type->height,
+                'period' => (int) $type->period,
+                'studs' => $type->studs,
+                'geometryurl' => $this->get_geometry_url($question, $qa, (int) $typeno),
+            ];
+        }
+        $guide = [];
+        if (
+            $question->guide == qtype_brickbuild_question::GUIDE_OUTLINE
+                && !$question->is_free()
+        ) {
+            $guide = $question->get_answer3d()->get_bricks();
+        }
+        return [
+            'platewidth' => (int) $question->platewidth,
+            'platedepth' => (int) $question->platedepth,
+            'maxheight' => (int) $question->maxheight,
+            'gravity' => (bool) $question->gravity,
+            'showgrid' => (bool) $question->showgrid,
+            'positionmode' => (int) $question->positionmode,
+            'gradingmode' => (int) $question->gradingmode,
+            'freebuild' => $question->is_free(),
+            'extrahelp' => (bool) $question->extrahelp,
+            'types' => $configtypes,
+            'locked' => $locked,
+            'hint' => $hint,
+            'guide' => $guide,
+        ];
+    }
+
+    /**
+     * Tray data for the no-JS fallback of a 3D question.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param model3d $model
+     * @return array
+     */
+    protected function get_tray3d(qtype_brickbuild_question $question, model3d $model): array {
+        $used = $model->count_by_type();
+        $tray = [];
+        foreach ($question->bricks3 as $typeno => $type) {
+            $colour = ldrawcolours::get($type->colour);
+            $label = $colour['name'] . ' ' . $type->name;
+            if ((int) $type->quantity === 0) {
+                $leftlabel = get_string('unlimited', 'qtype_brickbuild');
+            } else {
+                $leftlabel = (string) max(0, (int) $type->quantity - ($used[$typeno] ?? 0));
+            }
+            $tray[] = [
+                'typeno' => (int) $typeno,
+                'label' => $label,
+                'leftlabel' => $leftlabel,
+            ];
+        }
+        return $tray;
+    }
+
+    /**
+     * Matched bricks and next missing brick for 3D hints.
+     *
+     * @param question_attempt $qa
+     * @return array [right bricks as model strings, next brick or null]
+     */
+    protected function get_hint_bricks3(question_attempt $qa): array {
+        /** @var qtype_brickbuild_question $question */
+        $question = $qa->get_question();
+        $value = null;
+        $checked = false;
+        for ($i = $qa->get_num_steps() - 1; $i >= 0; $i--) {
+            $step = $qa->get_step($i);
+            $checked = $checked || $step->has_behaviour_var('submit');
+            if ($checked && $step->has_qt_var(qtype_brickbuild_question::FIELD_3D)) {
+                $value = $step->get_qt_var(qtype_brickbuild_question::FIELD_3D);
+                break;
+            }
+        }
+        $model = $question->get_model3d([qtype_brickbuild_question::FIELD_3D => (string) $value]);
+        [$matches, $dx, $dy, $dz] = $model->match_with_offset(
+            $question->get_answer3d(),
+            $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
+            (bool) $question->gravity
+        );
+        $right = [];
+        $bricks = $model->get_bricks();
+        foreach (array_keys($matches) as $i) {
+            $brick = $bricks[$i];
+            $right[] = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['r']}";
+        }
+        $next = null;
+        $found = array_flip($matches);
+        foreach ($question->get_answer3d()->get_bricks() as $i => $brick) {
+            if (!isset($found[$i])) {
+                $next = [
+                    'type' => $brick['type'],
+                    'x' => $brick['x'] - $dx,
+                    'y' => $brick['y'] - $dy,
+                    'z' => $brick['z'] - $dz,
+                    'r' => $brick['r'],
+                ];
+                break;
+            }
+        }
+        return [$right, $next];
     }
 
     /**
@@ -587,6 +908,24 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
     public function correct_response(question_attempt $qa) {
         /** @var qtype_brickbuild_question $question */
         $question = $qa->get_question();
+        if ($question->is_free()) {
+            return '';
+        }
+        if ($question->is_3d()) {
+            if ($question->is_free()) {
+                return '';
+            }
+            $types = $this->get_types3d($question);
+            $svg = render3d::render(
+                $question->get_answer3d(),
+                $types,
+                [(int) $question->platewidth, (int) $question->platedepth],
+                null,
+                $this->get_imagealt($question)
+            );
+            return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
+                . html_writer::div($svg, 'brickbuild-correct-model');
+        }
         $context = $this->get_model_context(
             $question,
             $question->get_answer(),

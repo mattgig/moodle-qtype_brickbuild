@@ -42,6 +42,33 @@ class qtype_brickbuild extends question_type {
     /** File area holding the question audio, such as the question read aloud (itemid is the question id). */
     const FILEAREA_AUDIO = 'questionaudio';
 
+    /** File area holding the converted 3D part geometry files (itemid is the question id). */
+    const FILEAREA_GEOMETRY = 'partgeometry';
+
+    /** Builder mode: the 2D picture builder. */
+    const BUILDER_2D = 0;
+
+    /** Builder mode: the 3D model builder. */
+    const BUILDER_3D = 1;
+
+    /** Table holding the 3D brick types of each question. */
+    const BRICKS3_TABLE = 'qtype_brickbuild_3d_bricks';
+
+    /** Narrowest 3D baseplate, in studs. */
+    const MIN_PLATE_SIZE = 4;
+    /** Widest 3D baseplate, in studs. */
+    const MAX_PLATE_SIZE = 32;
+    /** Default 3D baseplate width and depth. */
+    const DEFAULT_PLATE_SIZE = 8;
+    /** Lowest 3D maximum height, in 8-LDU units. */
+    const MIN_MAX_HEIGHT = 3;
+    /** Highest 3D maximum height, in 8-LDU units. */
+    const MAX_MAX_HEIGHT = 60;
+    /** Default 3D maximum height (eight bricks high). */
+    const DEFAULT_MAX_HEIGHT = 24;
+    /** Most 3D brick types a question can have. */
+    const MAX_3D_BRICK_TYPES = 20;
+
     /** Longest side, in pixels, an uploaded picture is saved at. */
     const IMAGE_MAX_SIZE = 1200;
 
@@ -74,6 +101,9 @@ class qtype_brickbuild extends question_type {
     /** The fields of a brick type, as in the form and the bricks table. */
     const BRICK_FIELDS = ['shape', 'width', 'height', 'colour', 'quantity'];
 
+    /** The fields of a 3D brick type, as in the 3D bricks table. */
+    const BRICK3_FIELDS = ['partnumber', 'colour', 'quantity'];
+
     /** The confetti for new questions, and for those from before it could be chosen. */
     const CONFETTI_DEFAULT = 'realistic';
 
@@ -81,6 +111,10 @@ class qtype_brickbuild extends question_type {
     public function extra_question_fields() {
         return [
             'qtype_brickbuild_options',
+            'buildermode',
+            'platewidth',
+            'platedepth',
+            'maxheight',
             'canvaswidth',
             'canvasheight',
             'gravity',
@@ -148,7 +182,226 @@ class qtype_brickbuild extends question_type {
         return [
             qtype_brickbuild_question::GRADING_PARTIAL => get_string('gradingpartial', 'qtype_brickbuild'),
             qtype_brickbuild_question::GRADING_ALL_OR_NOTHING => get_string('gradingallornothing', 'qtype_brickbuild'),
+            qtype_brickbuild_question::GRADING_FREE => get_string('gradingfree', 'qtype_brickbuild'),
         ];
+    }
+
+    /**
+     * Options for 3D baseplate width.
+     *
+     * @return array
+     */
+    public static function get_plate_width_options(): array {
+        $range = range(self::MIN_PLATE_SIZE, self::MAX_PLATE_SIZE);
+        return array_combine($range, $range);
+    }
+
+    /**
+     * Options for 3D baseplate depth.
+     *
+     * @return array
+     */
+    public static function get_plate_depth_options(): array {
+        $range = range(self::MIN_PLATE_SIZE, self::MAX_PLATE_SIZE);
+        return array_combine($range, $range);
+    }
+
+    /**
+     * Options for 3D maximum height.
+     *
+     * @return array
+     */
+    public static function get_max_height_options(): array {
+        $range = range(self::MIN_MAX_HEIGHT, self::MAX_MAX_HEIGHT, 3);
+        return array_combine($range, $range);
+    }
+
+    /**
+     * Options for the builder mode.
+     *
+     * @return array
+     */
+    public static function get_builder_mode_options(): array {
+        return [
+            self::BUILDER_2D => get_string('builder2d', 'qtype_brickbuild'),
+            self::BUILDER_3D => get_string('builder3d', 'qtype_brickbuild'),
+        ];
+    }
+
+    /**
+     * 3D brick type rows from form data, keyed by typeno.
+     *
+     * @param array $rows row number => [partnumber, colour, quantity]
+     * @return \stdClass[] typeno => type
+     */
+    public static function bricks3_from_form(array $rows): array {
+        $types = [];
+        foreach ($rows as $typeno => $row) {
+            $row = (array) $row;
+            $partnumber = strtolower(trim((string) ($row['partnumber'] ?? '')));
+            if ($partnumber === '') {
+                continue;
+            }
+            $types[(int) $typeno] = (object) [
+                'typeno' => (int) $typeno,
+                'partnumber' => $partnumber,
+                'colour' => trim((string) ($row['colour'] ?? '0')),
+                'quantity' => max(0, (int) ($row['quantity'] ?? 0)),
+            ];
+        }
+        return $types;
+    }
+
+    /**
+     * 3D brick type rows from the JSON used by the visual brick picker.
+     *
+     * @param string $json
+     * @return \stdClass[] typeno => type
+     */
+    public static function bricks3_from_json(string $json): array {
+        $rows = json_decode($json, true);
+        if (!is_array($rows)) {
+            return [];
+        }
+        $types = [];
+        $next = 0;
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $partnumber = strtolower(trim((string) ($row['partnumber'] ?? '')));
+            if ($partnumber === '') {
+                continue;
+            }
+            $typeno = isset($row['typeno']) && is_numeric($row['typeno']) ? (int) $row['typeno'] : $next;
+            if ($typeno < 0) {
+                $typeno = $next;
+            }
+            while (isset($types[$typeno])) {
+                $typeno++;
+            }
+            $types[$typeno] = (object) [
+                'typeno' => $typeno,
+                'partnumber' => $partnumber,
+                'colour' => trim((string) ($row['colour'] ?? '0')),
+                'quantity' => max(0, (int) ($row['quantity'] ?? 0)),
+            ];
+            $next = max($next, $typeno + 1);
+        }
+        ksort($types);
+        return $types;
+    }
+
+    /**
+     * Resolve and enrich one 3D brick type using the LDraw library.
+     *
+     * @param \stdClass $type with partnumber, colour, quantity, typeno.
+     * @return array [type record, geometry array]
+     */
+    public static function resolve_3d_type(\stdClass $type): array {
+        $part = \qtype_brickbuild\ldraw::get_part($type->partnumber);
+        $record = (object) [
+            'typeno' => (int) $type->typeno,
+            'partnumber' => strtolower($part['partnumber']),
+            'name' => $part['name'],
+            'colour' => (string) $type->colour,
+            'quantity' => (int) $type->quantity,
+            'width' => (int) $part['w'],
+            'depth' => (int) $part['d'],
+            'height' => (int) $part['h'],
+            'period' => (int) $part['period'],
+            'studs' => json_encode($part['studs']),
+        ];
+        return [$record, $part];
+    }
+
+    /**
+     * A description of a 3D model for alt text.
+     *
+     * @param \qtype_brickbuild\model3d $model
+     * @param \stdClass[] $types typeno => type with name and colour.
+     * @return string
+     */
+    public static function describe_model3d(\qtype_brickbuild\model3d $model, array $types): string {
+        $parts = [];
+        foreach ($model->count_by_type() as $typeno => $count) {
+            if (!isset($types[$typeno])) {
+                continue;
+            }
+            $type = $types[$typeno];
+            $colour = \qtype_brickbuild\ldrawcolours::get($type->colour);
+            $label = $colour['name'] . ' ' . strtolower($type->name);
+            $parts[] = get_string('summarisetype', 'qtype_brickbuild', (object) ['count' => $count, 'brick' => $label]);
+        }
+        return get_string($model->count() === 1 ? 'imagealtdrawnone' : 'imagealtdrawn', 'qtype_brickbuild', (object) [
+            'count' => $model->count(),
+            'bricks' => implode('; ', $parts),
+        ]);
+    }
+
+    /**
+     * What is wrong with a 3D answer model, if anything.
+     *
+     * @param string $value
+     * @param \stdClass[] $types typeno => type
+     * @param int $width
+     * @param int $depth
+     * @param int $maxheight
+     * @param bool $gravity
+     * @return string|null
+     */
+    public static function get_answer_model_error3d(
+        string $value,
+        array $types,
+        int $width,
+        int $depth,
+        int $maxheight,
+        bool $gravity
+    ): ?string {
+        $parts = array_filter(array_map('trim', explode(';', $value)), fn($part) => $part !== '');
+        if (!$parts) {
+            return get_string('errormodelempty', 'qtype_brickbuild');
+        }
+        $model = \qtype_brickbuild\model3d::parse($value);
+        if ($model->count() !== count($parts)) {
+            return get_string('errormodelunreadable3d', 'qtype_brickbuild');
+        }
+        [, $rejected] = $model->clean($types, $width, $depth, $maxheight, $gravity);
+        if ($rejected) {
+            [$brick, $reason] = $rejected[0];
+            return get_string('errormodel' . $reason, 'qtype_brickbuild', (object) [
+                'brick' => "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['r']}",
+                'type' => $brick['type'],
+            ]);
+        }
+        return null;
+    }
+
+    /**
+     * Normalise 3D brick type records.
+     *
+     * @param \stdClass[] $bricks
+     * @return \stdClass[] typeno => type
+     */
+    public static function normalise_bricks3(array $bricks): array {
+        $types = [];
+        foreach ($bricks as $brick) {
+            $studs = is_string($brick->studs ?? null) ? (json_decode($brick->studs, true) ?: []) : ($brick->studs ?? []);
+            $types[(int) $brick->typeno] = (object) [
+                'typeno' => (int) $brick->typeno,
+                'partnumber' => (string) ($brick->partnumber ?? ''),
+                'name' => (string) ($brick->name ?? ''),
+                'colour' => (string) ($brick->colour ?? '0'),
+                'quantity' => (int) ($brick->quantity ?? 0),
+                'width' => (int) ($brick->width ?? 1),
+                'depth' => (int) ($brick->depth ?? 1),
+                'height' => (int) ($brick->height ?? 3),
+                'period' => (int) ($brick->period ?? 4),
+                'studs' => $studs,
+            ];
+        }
+        ksort($types);
+        return $types;
     }
 
     /**
@@ -273,7 +526,7 @@ class qtype_brickbuild extends question_type {
     #[\Override]
     public function move_files($questionid, $oldcontextid, $newcontextid) {
         parent::move_files($questionid, $oldcontextid, $newcontextid);
-        foreach ([self::FILEAREA_IMAGE, self::FILEAREA_AUDIO] as $filearea) {
+        foreach ([self::FILEAREA_IMAGE, self::FILEAREA_AUDIO, self::FILEAREA_GEOMETRY] as $filearea) {
             get_file_storage()->move_area_files_to_new_context(
                 $oldcontextid,
                 $newcontextid,
@@ -291,6 +544,7 @@ class qtype_brickbuild extends question_type {
         parent::delete_files($questionid, $contextid);
         get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_IMAGE, $questionid);
         get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_AUDIO, $questionid);
+        get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_GEOMETRY, $questionid);
         $this->delete_files_in_combined_feedback($questionid, $contextid);
         $this->delete_files_in_hints($questionid, $contextid);
     }
@@ -299,6 +553,7 @@ class qtype_brickbuild extends question_type {
     public function delete_question($questionid, $contextid) {
         global $DB;
         $DB->delete_records(self::BRICKS_TABLE, ['questionid' => $questionid]);
+        $DB->delete_records(self::BRICKS3_TABLE, ['questionid' => $questionid]);
         parent::delete_question($questionid, $contextid);
     }
 
@@ -361,14 +616,69 @@ class qtype_brickbuild extends question_type {
             $formdata->positionmode = qtype_brickbuild_question::POSITION_EXACT;
         }
 
-        $types = self::bricks_from_form($formdata->bricks ?? []);
-        $model = \qtype_brickbuild\model::parse($formdata->answermodel ?? '');
-        $formdata->answermodel = $model->to_string();
+        $formdata->buildermode = empty($formdata->buildermode) ? self::BUILDER_2D : self::BUILDER_3D;
+        $formdata->platewidth = (int) ($formdata->platewidth ?? self::DEFAULT_PLATE_SIZE);
+        if (!isset(self::get_plate_width_options()[$formdata->platewidth])) {
+            $formdata->platewidth = self::DEFAULT_PLATE_SIZE;
+        }
+        $formdata->platedepth = (int) ($formdata->platedepth ?? self::DEFAULT_PLATE_SIZE);
+        if (!isset(self::get_plate_depth_options()[$formdata->platedepth])) {
+            $formdata->platedepth = self::DEFAULT_PLATE_SIZE;
+        }
+        $formdata->maxheight = (int) ($formdata->maxheight ?? self::DEFAULT_MAX_HEIGHT);
+        if (!isset(self::get_max_height_options()[$formdata->maxheight])) {
+            $formdata->maxheight = self::DEFAULT_MAX_HEIGHT;
+        }
+        $formdata->gradingmode = (int) ($formdata->gradingmode ?? qtype_brickbuild_question::GRADING_PARTIAL);
+        if (!array_key_exists($formdata->gradingmode, self::get_grading_mode_options())) {
+            $formdata->gradingmode = qtype_brickbuild_question::GRADING_PARTIAL;
+        }
         $uploaded = ($formdata->imagesource ?? null) == qtype_brickbuild_question::IMAGE_UPLOADED;
-        if (!$uploaded && trim($formdata->imagealt ?? '') === '') {
-            $formdata->imagealt = self::describe_model($model, $types);
+
+        if ($formdata->buildermode == self::BUILDER_3D) {
+            $types2 = [];
+            $json = trim((string) ($formdata->bricks3json ?? ''));
+            $rawtypes = $json !== '' ? self::bricks3_from_json($json)
+                : self::bricks3_from_form($formdata->bricks3 ?? []);
+            $types3 = [];
+            $geometries = [];
+            foreach ($rawtypes as $typeno => $raw) {
+                [$record, $geometry] = self::resolve_3d_type($raw);
+                $types3[$typeno] = $record;
+                $geometries[$typeno] = $geometry;
+            }
+            $model3d = \qtype_brickbuild\model3d::parse($formdata->answermodel ?? '');
+            [$clean3] = $model3d->clean(
+                $types3,
+                (int) $formdata->platewidth,
+                (int) $formdata->platedepth,
+                (int) $formdata->maxheight,
+                !empty($formdata->gravity)
+            );
+            $formdata->answermodel = $clean3->to_string();
+            if (!$uploaded && trim($formdata->imagealt ?? '') === '') {
+                $formdata->imagealt = $clean3->count()
+                    ? self::describe_model3d($clean3, $types3)
+                    : (string) ($formdata->name ?? '');
+            }
+            $formdata->model3dtypes = $types3;
+            $formdata->geometries = $geometries;
+            $types = $types2;
+            $model = null;
+        } else {
+            $types = self::bricks_from_form($formdata->bricks ?? []);
+            $model = \qtype_brickbuild\model::parse($formdata->answermodel ?? '');
+            $formdata->answermodel = $model->to_string();
+            if (!$uploaded && trim($formdata->imagealt ?? '') === '') {
+                $formdata->imagealt = $model->count() ? self::describe_model($model, $types) : (string) ($formdata->name ?? '');
+            }
+            $formdata->model3dtypes = [];
+            $formdata->geometries = [];
         }
 
+        $types3 = $formdata->model3dtypes;
+        $geometries = $formdata->geometries;
+        unset($formdata->model3dtypes, $formdata->geometries);
         parent::save_question_options($formdata);
 
         $options = $DB->get_record('qtype_brickbuild_options', ['questionid' => $formdata->id], '*', MUST_EXIST);
@@ -376,9 +686,34 @@ class qtype_brickbuild extends question_type {
         $DB->update_record('qtype_brickbuild_options', $options);
 
         $DB->delete_records(self::BRICKS_TABLE, ['questionid' => $formdata->id]);
-        foreach ($types as $type) {
-            $type->questionid = $formdata->id;
-            $DB->insert_record(self::BRICKS_TABLE, $type);
+        if ($formdata->buildermode == self::BUILDER_2D) {
+            foreach ($types as $type) {
+                $type->questionid = $formdata->id;
+                $DB->insert_record(self::BRICKS_TABLE, $type);
+            }
+            $DB->delete_records(self::BRICKS3_TABLE, ['questionid' => $formdata->id]);
+            get_file_storage()->delete_area_files(
+                $formdata->context->id,
+                'qtype_brickbuild',
+                self::FILEAREA_GEOMETRY,
+                $formdata->id
+            );
+        } else {
+            $DB->delete_records(self::BRICKS3_TABLE, ['questionid' => $formdata->id]);
+            $fs = get_file_storage();
+            $fs->delete_area_files($formdata->context->id, 'qtype_brickbuild', self::FILEAREA_GEOMETRY, $formdata->id);
+            foreach ($types3 as $typeno => $record) {
+                $record->questionid = $formdata->id;
+                $DB->insert_record(self::BRICKS3_TABLE, $record);
+                $fs->create_file_from_string([
+                    'contextid' => $formdata->context->id,
+                    'component' => 'qtype_brickbuild',
+                    'filearea' => self::FILEAREA_GEOMETRY,
+                    'itemid' => $formdata->id,
+                    'filepath' => '/',
+                    'filename' => "part-{$typeno}.json",
+                ], json_encode($geometries[$typeno], JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}');
+            }
         }
 
         $this->save_hints($formdata, true);
@@ -418,6 +753,10 @@ class qtype_brickbuild extends question_type {
         foreach ($DB->get_records(self::BRICKS_TABLE, ['questionid' => $question->id], 'typeno') as $brick) {
             $question->options->bricks[(int) $brick->typeno] = $brick;
         }
+        $question->options->bricks3 = [];
+        foreach ($DB->get_records(self::BRICKS3_TABLE, ['questionid' => $question->id], 'typeno') as $brick) {
+            $question->options->bricks3[(int) $brick->typeno] = $brick;
+        }
         return parent::get_question_options($question);
     }
 
@@ -429,7 +768,13 @@ class qtype_brickbuild extends question_type {
         $question->checkpartial = (bool) $question->checkpartial;
         $question->extrahelp = (bool) $question->extrahelp;
         $question->guide = (int) $question->guide;
+        $question->buildermode = (int) ($question->buildermode ?? self::BUILDER_2D);
+        $question->platewidth = (int) ($question->platewidth ?? self::DEFAULT_PLATE_SIZE);
+        $question->platedepth = (int) ($question->platedepth ?? self::DEFAULT_PLATE_SIZE);
+        $question->maxheight = (int) ($question->maxheight ?? self::DEFAULT_MAX_HEIGHT);
+        $question->gradingmode = (int) ($question->gradingmode ?? qtype_brickbuild_question::GRADING_PARTIAL);
         $question->bricks = self::normalise_bricks($questiondata->options->bricks ?? []);
+        $question->bricks3 = self::normalise_bricks3($questiondata->options->bricks3 ?? []);
         $this->initialise_combined_feedback($question, $questiondata, true);
     }
 
@@ -469,13 +814,27 @@ class qtype_brickbuild extends question_type {
      */
     #[\Override]
     public function get_possible_responses($questiondata) {
-        $types = self::normalise_bricks($questiondata->options->bricks ?? []);
-        [$answer] = \qtype_brickbuild\model::parse($questiondata->options->answermodel)->clean(
-            $types,
-            (int) $questiondata->options->canvaswidth,
-            (int) $questiondata->options->canvasheight,
-            (bool) $questiondata->options->gravity
-        );
+        if ((int) ($questiondata->options->gradingmode ?? 0) == qtype_brickbuild_question::GRADING_FREE) {
+            return [];
+        }
+        if ((int) ($questiondata->options->buildermode ?? 0) == self::BUILDER_3D) {
+            $types = self::normalise_bricks3($questiondata->options->bricks3 ?? []);
+            [$answer] = \qtype_brickbuild\model3d::parse($questiondata->options->answermodel ?? '')->clean(
+                $types,
+                (int) ($questiondata->options->platewidth ?? self::DEFAULT_PLATE_SIZE),
+                (int) ($questiondata->options->platedepth ?? self::DEFAULT_PLATE_SIZE),
+                (int) ($questiondata->options->maxheight ?? self::DEFAULT_MAX_HEIGHT),
+                (bool) $questiondata->options->gravity
+            );
+        } else {
+            $types = self::normalise_bricks($questiondata->options->bricks ?? []);
+            [$answer] = \qtype_brickbuild\model::parse($questiondata->options->answermodel)->clean(
+                $types,
+                (int) $questiondata->options->canvaswidth,
+                (int) $questiondata->options->canvasheight,
+                (bool) $questiondata->options->gravity
+            );
+        }
         $responses = [];
         foreach ($answer->get_bricks() as $i => $brick) {
             $responses[$i] = [
@@ -507,6 +866,10 @@ class qtype_brickbuild extends question_type {
         $question->qtype = $this->name();
 
         $defaults = [
+            'buildermode' => self::BUILDER_2D,
+            'platewidth' => self::DEFAULT_PLATE_SIZE,
+            'platedepth' => self::DEFAULT_PLATE_SIZE,
+            'maxheight' => self::DEFAULT_MAX_HEIGHT,
             'canvaswidth' => self::DEFAULT_CANVAS_WIDTH,
             'canvasheight' => self::DEFAULT_CANVAS_HEIGHT,
             'gravity' => 1,
@@ -534,6 +897,13 @@ class qtype_brickbuild extends question_type {
                 $question->bricks[$typeno][$field] = $format->getpath($brickxml, ['#', $field, 0, '#'], '');
             }
         }
+        $question->bricks3 = [];
+        foreach ($format->getpath($data, ['#', 'brick3'], []) as $brickxml) {
+            $typeno = (int) $format->getpath($brickxml, ['#', 'typeno', 0, '#'], count($question->bricks3));
+            foreach (self::BRICK3_FIELDS as $field) {
+                $question->bricks3[$typeno][$field] = $format->getpath($brickxml, ['#', $field, 0, '#'], '');
+            }
+        }
 
         $filexml = $format->getpath($data, ['#', 'brickimage', 0, '#', 'file'], []);
         if ($filexml) {
@@ -542,6 +912,10 @@ class qtype_brickbuild extends question_type {
         $audioxml = $format->getpath($data, ['#', 'questionaudio', 0, '#', 'file'], []);
         if ($audioxml) {
             $question->questionaudio = $format->import_files_as_draft($audioxml);
+        }
+        $geomxml = $format->getpath($data, ['#', 'partgeometry', 0, '#', 'file'], []);
+        if ($geomxml) {
+            $question->partgeometry = $format->import_files_as_draft($geomxml);
         }
 
         $format->import_combined_feedback($question, $data, true);
@@ -561,10 +935,11 @@ class qtype_brickbuild extends question_type {
     public function export_to_xml($question, qformat_xml $format, $extra = null) {
         $options = $question->options;
         $output = '';
-        $fields = ['canvaswidth', 'canvasheight', 'gravity', 'positionmode', 'showgrid', 'gradingmode', 'checkpartial',
+        $fields = ['buildermode', 'platewidth', 'platedepth', 'maxheight',
+            'canvaswidth', 'canvasheight', 'gravity', 'positionmode', 'showgrid', 'gradingmode', 'checkpartial',
             'imagesource', 'answermodel', 'extrahelp', 'guide', 'confetti', 'confettitext'];
         foreach ($fields as $field) {
-            $output .= "    <{$field}>" . s($options->$field) . "</{$field}>\n";
+            $output .= "    <{$field}>" . s($options->$field ?? '') . "</{$field}>\n";
         }
         $output .= "    <imagealt>\n" . $format->writetext($options->imagealt ?? '', 3) . "    </imagealt>\n";
 
@@ -575,6 +950,13 @@ class qtype_brickbuild extends question_type {
             }
             $output .= "    </brick>\n";
         }
+        foreach ($options->bricks3 ?? [] as $brick) {
+            $output .= "    <brick3>\n      <typeno>" . (int) $brick->typeno . "</typeno>\n";
+            foreach (self::BRICK3_FIELDS as $field) {
+                $output .= "      <{$field}>" . s($brick->$field ?? '') . "</{$field}>\n";
+            }
+            $output .= "    </brick3>\n";
+        }
 
         $files = get_file_storage()->get_area_files($question->contextid, 'qtype_brickbuild', self::FILEAREA_IMAGE, $question->id);
         if ($image = $format->write_files($files)) {
@@ -583,6 +965,15 @@ class qtype_brickbuild extends question_type {
         $files = get_file_storage()->get_area_files($question->contextid, 'qtype_brickbuild', self::FILEAREA_AUDIO, $question->id);
         if ($audio = $format->write_files($files)) {
             $output .= "    <questionaudio>\n      {$audio}    </questionaudio>\n";
+        }
+        $files = get_file_storage()->get_area_files(
+            $question->contextid,
+            'qtype_brickbuild',
+            self::FILEAREA_GEOMETRY,
+            $question->id
+        );
+        if ($geometry = $format->write_files($files)) {
+            $output .= "    <partgeometry>\n      {$geometry}    </partgeometry>\n";
         }
 
         $output .= $format->write_combined_feedback($options, $question->id, $question->contextid);

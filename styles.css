@@ -501,3 +501,100 @@
     opacity: 0.85;
     filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.3));
 }
+
+/* 3D brick builder */
+.brickbuild3d-stage{position:relative;width:100%;height:420px;max-height:60vh;overflow:hidden;background:#dfe9f0;border:1px solid #b0bec5;border-radius:6px;touch-action:none}
+.brickbuild3d-canvas{display:block;width:100%;height:100%;touch-action:none}
+.brickbuild3d-preview .brickbuild3d-stage{height:320px;max-height:50vh}
+.brickbuild3d-tray{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.brickbuild3d-tray-brick{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #90a4ae;border-radius:6px;background:#fff;color:#1b2a34;cursor:pointer;font:inherit}
+.brickbuild3d-tray-brick:hover{border-color:#546e7a}
+.brickbuild3d-tray-brick.active{border-color:#ff9800;background:#fff8e1;box-shadow:0 0 0 2px rgba(255,152,0,.3)}
+.brickbuild3d-tray-brick.brickbuild3d-noneleft{opacity:.45;cursor:not-allowed}
+.brickbuild3d-swatch{display:inline-block;width:22px;height:22px;border:1px solid rgba(0,0,0,.3);border-radius:4px}
+.brickbuild3d-tray-count{font-weight:700;min-width:1.4em;text-align:right}
+.brickbuild3d-svg{display:block;width:100%;height:auto;max-height:420px}
+.brickbuild3d-review .brickbuild3d-svg{max-height:480px}
+.brickbuild3d-help{font-size:12px;color:#546e7a;margin:4px 0 0}
+.brickbuild3d-status{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.brickbuild3d-modelerror:empty{display:none}
+[data-region="brickbuild3d-swatch"]{display:inline-flex;align-items:center;justify-content:center;width:96px;min-height:60px;vertical-align:middle}
+[data-region="brickbuild3d-swatch"] .brickbuild3d-svg{width:96px;max-height:72px}
+.brickbuild-extrahelp .brickbuild3d-tray-brick{min-height:56px;padding:10px 14px;font-size:1.05em}
+@media(max-width:650px){
+  .brickbuild3d-stage{height:300px}
+  .brickbuild3d-preview .brickbuild3d-stage{height:260px}
+  .brickbuild3d-tray-brick{padding:8px 10px}
+}
+
+/* 3D teacher brick picker */
+.brickbuild3d-picker{padding:10px;border:1px solid #cfd8dc;border-radius:8px;background:#f7f9fa}
+.brickbuild3d-picker-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+.brickbuild3d-colour-btn{display:inline-flex;align-items:center;gap:6px}
+.brickbuild3d-tray-heading{margin:6px 0;font-weight:700;font-size:13px;color:#37474f}
+.brickbuild3d-tray-editor{display:flex;flex-wrap:wrap;gap:8px}
+.brickbuild3d-type-card{display:flex;align-items:center;gap:8px;width:260px;max-width:100%;padding:6px;border:1px solid #cfd8dc;border-radius:8px;background:#fff}
+.brickbuild3d-card-thumb{display:flex;align-items:center;justify-content:center;width:70px;height:54px;flex:0 0 70px;background:#f2f5f7;border-radius:4px;overflow:hidden}
+.brickbuild3d-card-thumb .brickbuild3d-svg{width:100%;height:auto;max-height:54px}
+.brickbuild3d-thumb-loading,.brickbuild3d-thumb-error{font-size:11px;color:#78909c;padding:2px;text-align:center}
+.brickbuild3d-thumb-error{color:#c62828}
+.brickbuild3d-card-info{flex:1 1 auto;min-width:0}
+.brickbuild3d-card-name{font-weight:600;font-size:12px;line-height:1.2;overflow-wrap:anywhere}
+.brickbuild3d-card-colour{display:flex;align-items:center;gap:4px;margin-top:3px;font-size:11px;color:#546e7a}
+.brickbuild3d-swatch-btn{width:18px;height:18px;padding:0;border:1px solid rgba(0,0,0,.3);border-radius:4px;cursor:pointer;flex:0 0 18px}
+.brickbuild3d-card-limit{display:flex;flex-direction:column;font-size:10px;color:#607d8b;align-items:center}
+.brickbuild3d-card-limit input{width:44px;padding:2px 4px;border:1px solid #b0bec5;border-radius:4px;text-align:center}
+.brickbuild3d-card-remove{padding:4px 6px;font-size:11px;border:1px solid #cfd8dc;border-radius:4px;background:#fff;color:#c62828;cursor:pointer}
+.brickbuild3d-card-error{color:#c62828;font-size:11px}
+.brickbuild3d-card-error:empty{display:none}
+.brickbuild3d-empty{color:#607d8b;font-size:12px;margin:4px 0}
+.brickbuild3d-gallery-modal,.brickbuild3d-palette-modal{position:fixed;z-index:1000;display:flex;flex-direction:column;background:#fff;border:2px solid #37474f;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.35);padding:10px}
+.brickbuild3d-gallery-modal{inset:5%}
+.brickbuild3d-palette-modal{left:50%;top:50%;transform:translate(-50%,-50%);width:min(820px,92vw);max-height:82vh}
+.brickbuild3d-gallery-modal[hidden],.brickbuild3d-palette-modal[hidden]{display:none!important}
+.brickbuild3d-modal-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-bottom:8px;border-bottom:1px solid #eceff1;margin-bottom:8px}
+.brickbuild3d-modal-bar strong{flex:1;font-size:15px}
+.brickbuild3d-gallery-search{width:100%;padding:8px 10px;border:1px solid #b0bec5;border-radius:6px;font:inherit;margin-bottom:8px;box-sizing:border-box}
+.brickbuild3d-gallery-body{flex:1 1 auto;overflow:auto;min-height:0}
+.brickbuild3d-gallery-section{margin:6px 0}
+.brickbuild3d-gallery-section>summary{cursor:pointer;font-weight:600;padding:4px 0}
+.brickbuild3d-gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;padding:4px 0 8px}
+.brickbuild3d-gallery-tile{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px;border:1px solid #cfd8dc;border-radius:8px;background:#fff;cursor:pointer;font:inherit;color:#1b2a34}
+.brickbuild3d-gallery-tile:hover{border-color:#90a4ae;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.brickbuild3d-gallery-tile.added{border-color:#43a047;background:#e8f5e9}
+.brickbuild3d-tile-thumb{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:4/3;background:#f2f5f7;border-radius:4px;overflow:hidden}
+.brickbuild3d-tile-thumb .brickbuild3d-svg{width:100%;height:auto;max-height:100%}
+.brickbuild3d-tile-label{font-size:11px;line-height:1.15;text-align:center;overflow-wrap:anywhere}
+.brickbuild3d-gallery-custom{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:8px;border-top:1px solid #eceff1;margin-top:6px}
+.brickbuild3d-gallery-custom input{padding:6px 8px;border:1px solid #b0bec5;border-radius:6px;font:inherit;flex:1 1 160px}
+.brickbuild3d-gallery-msg{font-size:12px;color:#546e7a}
+.brickbuild3d-palette-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:6px;overflow:auto;padding:4px 2px}
+.brickbuild3d-palette-swatch{width:100%;aspect-ratio:1;border:1px solid rgba(0,0,0,.3);border-radius:6px;cursor:pointer;padding:0}
+.brickbuild3d-palette-swatch:hover{outline:2px solid #ff9800;outline-offset:1px}
+@media(max-width:650px){
+  .brickbuild3d-type-card{width:100%}
+  .brickbuild3d-gallery-modal{inset:2%}
+  .brickbuild3d-palette-modal{width:96vw;max-height:88vh}
+}
+
+.brickbuild3d-gallery-modal,.brickbuild3d-palette-modal{z-index:2000}
+.brickbuild3d-guide{margin:6px 0;font-size:12px;color:#546e7a}
+
+.brickbuild3d-card-colour{display:inline-flex;align-items:center;gap:4px;margin-top:3px;padding:2px 4px;border:1px solid #cfd8dc;border-radius:4px;background:#f7f9fa;font-size:11px;color:#546e7a;cursor:pointer;text-align:left}
+.brickbuild3d-card-colour:hover{border-color:#ff9800;color:#1b2a34}
+
+.brickbuild3d-stage-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center;color:#546e7a;background:rgba(223,233,240,.7);pointer-events:none}
+.brickbuild3d-stage-msg:empty{display:none}
+
+/* 3D builder editing controls and larger teacher preview */
+.brickbuild3d-controls{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.brickbuild3d-ctrl{padding:5px 9px;border:1px solid #90a4ae;border-radius:5px;background:#fff;color:#1b2a34;font:inherit;cursor:pointer}
+.brickbuild3d-ctrl:hover:not(:disabled){background:#eceff1}
+.brickbuild3d-ctrl:disabled{opacity:.4;cursor:default}
+.brickbuild3d-ctrl.primary{background:#ffb300;border-color:transparent;font-weight:700}
+[data-region="brickbuild3d-modelpreview"]{width:100%;max-width:none}
+.brickbuild3d-preview{width:100%}
+.brickbuild3d-preview .brickbuild3d-stage{height:clamp(380px,62vh,680px);max-height:72vh}
+@media(max-width:650px){
+  .brickbuild3d-preview .brickbuild3d-stage{height:320px;max-height:55vh}
+}

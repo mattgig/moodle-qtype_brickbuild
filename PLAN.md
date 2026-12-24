@@ -537,6 +537,6 @@ sub-plugins, so other plugins add shapes with a hook instead:
   brick may rest on one that comes later in the list (feet above a shape's lowest row).
 - A shape that is not installed stands in as a plain brick; the form keeps it in the
   select as "Unknown shape (key)" and asks the teacher to choose another.
-- Example plugin: `examples/local_brickshapes_example` (Stairs). Guide: README,
+ - Example plugin: `examples/local_brickshapes_example.zip` (Stairs). Guide: README,
   "Adding brick shapes".
 

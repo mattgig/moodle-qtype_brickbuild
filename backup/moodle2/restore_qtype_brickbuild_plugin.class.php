@@ -39,6 +39,7 @@ class restore_qtype_brickbuild_plugin extends restore_qtype_plugin {
         return [
             new restore_path_element('brickbuild', $this->get_pathfor('/brickbuild')),
             new restore_path_element('brickbuild_brick', $this->get_pathfor('/bricks/brick')),
+            new restore_path_element('brickbuild_3d_brick', $this->get_pathfor('/bricks3/brick3')),
         ];
     }
 
@@ -80,6 +81,22 @@ class restore_qtype_brickbuild_plugin extends restore_qtype_plugin {
     }
 
     /**
+     * Process a 3D brick type.
+     *
+     * @param array $data
+     */
+    public function process_brickbuild_3d_brick($data) {
+        global $DB;
+        $data = (object) $data;
+        $oldquestionid = $this->get_old_parentid('question');
+        if ($this->get_mappingid('question_created', $oldquestionid)) {
+            unset($data->id);
+            $data->questionid = $this->get_new_parentid('question');
+            $DB->insert_record('qtype_brickbuild_3d_bricks', $data);
+        }
+    }
+
+    /**
      * Backups from before confetti could be chosen have no confetti fields.
      * Those questions threw confetti like the realistic preset, so they keep it.
      *
@@ -92,6 +109,10 @@ class restore_qtype_brickbuild_plugin extends restore_qtype_plugin {
         $data = (array) $data;
         $data['confetti'] = $data['confetti'] ?? qtype_brickbuild::CONFETTI_DEFAULT;
         $data['confettitext'] = $data['confettitext'] ?? '';
+        $data['buildermode'] = $data['buildermode'] ?? qtype_brickbuild::BUILDER_2D;
+        $data['platewidth'] = $data['platewidth'] ?? qtype_brickbuild::DEFAULT_PLATE_SIZE;
+        $data['platedepth'] = $data['platedepth'] ?? qtype_brickbuild::DEFAULT_PLATE_SIZE;
+        $data['maxheight'] = $data['maxheight'] ?? qtype_brickbuild::DEFAULT_MAX_HEIGHT;
         return $data;
     }
 
@@ -112,6 +133,10 @@ class restore_qtype_brickbuild_plugin extends restore_qtype_plugin {
         foreach ($backupdata['plugin_qtype_brickbuild_question']['bricks']['brick'] ?? [] as $brick) {
             $questiondata->options->bricks[(int) $brick['typeno']] = (object) $brick;
         }
+        $questiondata->options->bricks3 = [];
+        foreach ($backupdata['plugin_qtype_brickbuild_question']['bricks3']['brick3'] ?? [] as $brick) {
+            $questiondata->options->bricks3[(int) $brick['typeno']] = (object) $brick;
+        }
         return $questiondata;
     }
 
@@ -120,6 +145,8 @@ class restore_qtype_brickbuild_plugin extends restore_qtype_plugin {
         return [
             '/options/bricks/id',
             '/options/bricks/questionid',
+            '/options/bricks3/id',
+            '/options/bricks3/questionid',
         ];
     }
 

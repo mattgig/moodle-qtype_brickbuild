@@ -23,7 +23,7 @@ Install `local_imageeditor` first. Then place the files in `question/type/brickb
 
 ## Adding brick shapes
 
-Other plugins can add shapes of brick, which then appear in the shapes of the brick types in the question form, are drawn, built and marked like the shapes that come with brickbuild. `examples/local_brickshapes_example` is a complete example: copy it to `local/brickshapes_example` to try it.
+Other plugins can add shapes of brick, which then appear in the shapes of the brick types in the question form, are drawn, built and marked like the shapes that come with brickbuild. `examples/local_brickshapes_example.zip` is a complete example: unzip it to `local/brickshapes_example` to try it.
 
 1. **A shape class** extending `\qtype_brickbuild\shape\shape`. The defaults describe a plain rectangular brick; override what is different:
    - `get_key()` – `component:name`, for example `local_brickshapes_example:stairs`. Stored with each brick type, so keep it the same once questions use it. At most 100 characters.

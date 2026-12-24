@@ -44,6 +44,7 @@ class backup_qtype_brickbuild_plugin extends backup_qtype_plugin {
         // The fields are in table order, so the restore identity hash
         // matches the data from get_question_options().
         $options = new backup_nested_element('brickbuild', ['id'], [
+            'buildermode', 'platewidth', 'platedepth', 'maxheight',
             'canvaswidth', 'canvasheight', 'gravity', 'positionmode', 'showgrid',
             'gradingmode', 'checkpartial', 'imagesource', 'imagealt', 'answermodel', 'extrahelp', 'guide',
             'confetti', 'confettitext',
@@ -61,6 +62,16 @@ class backup_qtype_brickbuild_plugin extends backup_qtype_plugin {
         $bricks->add_child($brick);
         $brick->set_source_table('qtype_brickbuild_bricks', ['questionid' => backup::VAR_PARENTID], 'typeno ASC');
 
+        $bricks3 = new backup_nested_element('bricks3');
+        $brick3 = new backup_nested_element(
+            'brick3',
+            ['id'],
+            ['typeno', 'partnumber', 'name', 'colour', 'quantity', 'width', 'depth', 'height', 'period', 'studs']
+        );
+        $pluginwrapper->add_child($bricks3);
+        $bricks3->add_child($brick3);
+        $brick3->set_source_table('qtype_brickbuild_3d_bricks', ['questionid' => backup::VAR_PARENTID], 'typeno ASC');
+
         return $plugin;
     }
 
@@ -74,6 +85,7 @@ class backup_qtype_brickbuild_plugin extends backup_qtype_plugin {
         return [
             'brickimage' => 'question_created',
             'questionaudio' => 'question_created',
+            'partgeometry' => 'question_created',
         ];
     }
 }

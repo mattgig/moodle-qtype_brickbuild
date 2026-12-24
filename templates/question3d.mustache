@@ -1,0 +1,79 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template qtype_brickbuild/question3d
+
+    A 3D brickbuild question.
+}}
+<div class="brickbuild-question brickbuild3d-question{{#extrahelp}} brickbuild-extrahelp{{/extrahelp}}" id="{{id}}"
+     data-config="{{config}}">
+    <div class="brickbuild-qtext">
+        {{#audiourl}}
+        <div class="brickbuild-audio" data-region="audio">
+            <button type="button" class="btn brickbuild-audio-play" data-action="play"
+                    aria-label="{{#str}} questionaudiolabel, qtype_brickbuild {{/str}}"
+                    title="{{#str}} questionaudiolabel, qtype_brickbuild {{/str}}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M3 9v6h4l5 5V4L7 9z"/>
+                    <path class="brickbuild-wave brickbuild-wave-1" d="M15.5 8.5a5 5 0 0 1 0 7" fill="none"
+                          stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    <path class="brickbuild-wave brickbuild-wave-2" d="M18.5 5.5a9 9 0 0 1 0 13" fill="none"
+                          stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+            </button>
+            <audio controls preload="none" src="{{{audiourl}}}"></audio>
+        </div>
+        {{/audiourl}}
+        <div class="qtext">{{{questiontext}}}</div>
+    </div>
+    <div class="brickbuild-layout">
+        {{^readonly}}
+        <figure class="brickbuild-picture">
+            <figcaption>{{picturecaption}}</figcaption>
+            {{#pictureurl}}<img src="{{{pictureurl}}}" alt="{{imagealt}}" class="img-fluid">{{/pictureurl}}
+            {{#drawnpicture}}{{{drawnpicture}}}{{/drawnpicture}}
+        </figure>
+        <figure class="brickbuild-build">
+            <figcaption>{{canvascaption}}</figcaption>
+            <div class="brickbuild3d-stage" data-region="stage" role="application" aria-label="{{label}}">
+                <canvas data-region="view" class="brickbuild3d-canvas"></canvas>
+            </div>
+            <p class="brickbuild3d-help">{{#str}} placehelp3d, qtype_brickbuild {{/str}}</p>
+        </figure>
+        {{/readonly}}
+        {{#readonly}}
+        <figure class="brickbuild-build brickbuild3d-review">
+            <figcaption>{{canvascaption}}</figcaption>
+            <div data-region="review">{{{review}}}</div>
+        </figure>
+        {{/readonly}}
+    </div>
+    {{^readonly}}
+    <div class="brickbuild3d-tray" data-region="tray"></div>
+    <noscript>
+        <div class="alert alert-warning">{{#str}} needsjavascript, qtype_brickbuild {{/str}}</div>
+        <ul class="brickbuild3d-noscript-list">
+            {{#tray}}<li>{{label}} ({{leftlabel}})</li>{{/tray}}
+        </ul>
+    </noscript>
+    <input type="hidden" name="{{fieldname}}" value="{{value}}" data-region="model">
+    <div class="brickbuild3d-status sr-only" data-region="status" aria-live="polite"></div>
+    {{/readonly}}
+    {{#summary}}
+    <p class="brickbuild-summary">{{summary}}</p>
+    {{/summary}}
+</div>

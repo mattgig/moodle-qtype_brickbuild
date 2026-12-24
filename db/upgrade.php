@@ -86,5 +86,53 @@ function xmldb_qtype_brickbuild_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122200, 'qtype', 'brickbuild');
     }
 
+    if ($oldversion < 2026122400) {
+        // 3D builder mode, baseplate options and 3D brick types.
+        $table = new xmldb_table('qtype_brickbuild_options');
+        $fields = [
+            new xmldb_field('buildermode', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0', 'questionid'),
+            new xmldb_field('platewidth', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '8', 'buildermode'),
+            new xmldb_field('platedepth', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '8', 'platewidth'),
+            new xmldb_field('maxheight', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '24', 'platedepth'),
+        ];
+        foreach ($fields as $field) {
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        $table = new xmldb_table('qtype_brickbuild_3d_bricks');
+        if (!$dbman->table_exists($table)) {
+            $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+            $table->add_field('questionid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('typeno', XMLDB_TYPE_INTEGER, '3', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('partnumber', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('name', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('colour', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, null);
+            $table->add_field('quantity', XMLDB_TYPE_INTEGER, '3', null, XMLDB_NOTNULL, null, '0');
+            $table->add_field('width', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '1');
+            $table->add_field('depth', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '1');
+            $table->add_field('height', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '3');
+            $table->add_field('period', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '4');
+            $table->add_field('studs', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+            $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+            $table->add_key('questionid', XMLDB_KEY_FOREIGN, ['questionid'], 'question', ['id']);
+            $table->add_index('questionid-typeno', XMLDB_INDEX_UNIQUE, ['questionid', 'typeno']);
+            $dbman->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026122400, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122401) {
+        // XMLDB does not allow an empty string default on a CHAR NOT NULL field.
+        $table = new xmldb_table('qtype_brickbuild_3d_bricks');
+        if ($dbman->table_exists($table)) {
+            $field = new xmldb_field('name', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null, 'partnumber');
+            if ($dbman->field_exists($table, $field)) {
+                $dbman->change_field_default($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026122401, 'qtype', 'brickbuild');
+    }
+
     return true;
 }

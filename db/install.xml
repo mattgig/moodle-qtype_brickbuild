@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="question/type/brickbuild/db" VERSION="20261218" COMMENT="XMLDB file for Moodle question/type/brickbuild"
+<XMLDB PATH="question/type/brickbuild/db" VERSION="20261224" COMMENT="XMLDB file for Moodle question/type/brickbuild"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../../lib/xmldb/xmldb.xsd"
 >
@@ -8,6 +8,10 @@
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="questionid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Foreign key references question.id"/>
+        <FIELD NAME="buildermode" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="0 the 2D picture builder, 1 the 3D model builder."/>
+        <FIELD NAME="platewidth" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="8" SEQUENCE="false" COMMENT="3D baseplate width in studs."/>
+        <FIELD NAME="platedepth" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="8" SEQUENCE="false" COMMENT="3D baseplate depth in studs."/>
+        <FIELD NAME="maxheight" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="24" SEQUENCE="false" COMMENT="3D maximum height in 8-LDU units."/>
         <FIELD NAME="canvaswidth" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="12" SEQUENCE="false" COMMENT="Width of the canvas in studs."/>
         <FIELD NAME="canvasheight" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="8" SEQUENCE="false" COMMENT="Height of the canvas in rows of one brick height."/>
         <FIELD NAME="gravity" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="Whether every brick must rest on the baseplate or on a brick below it."/>
@@ -45,6 +49,29 @@
         <FIELD NAME="height" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="Height in rows."/>
         <FIELD NAME="colour" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="Key of a named colour."/>
         <FIELD NAME="quantity" TYPE="int" LENGTH="3" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="How many are in the tray, 0 for unlimited."/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="questionid" TYPE="foreign" FIELDS="questionid" REFTABLE="question" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="questionid-typeno" UNIQUE="true" FIELDS="questionid, typeno"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="qtype_brickbuild_3d_bricks" COMMENT="The 3D brick types a 3D brickbuild question offers in its tray.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="questionid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Foreign key references question.id"/>
+        <FIELD NAME="typeno" TYPE="int" LENGTH="3" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Number of the type within the question, used in responses and the answer model."/>
+        <FIELD NAME="partnumber" TYPE="char" LENGTH="100" NOTNULL="true" SEQUENCE="false" COMMENT="LDraw part number."/>
+        <FIELD NAME="name" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="colour" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="Official LDraw colour code."/>
+        <FIELD NAME="quantity" TYPE="int" LENGTH="3" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="How many are in the tray, 0 for unlimited."/>
+        <FIELD NAME="width" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="Width in studs."/>
+        <FIELD NAME="depth" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="Depth in studs."/>
+        <FIELD NAME="height" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="3" SEQUENCE="false" COMMENT="Height in 8-LDU units."/>
+        <FIELD NAME="period" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="4" SEQUENCE="false" COMMENT="Rotational symmetry period."/>
+        <FIELD NAME="studs" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="JSON list of stud positions on the top of the part."/>
       </FIELDS>
       <KEYS>
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>

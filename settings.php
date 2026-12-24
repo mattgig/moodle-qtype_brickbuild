@@ -31,4 +31,11 @@ if ($ADMIN->fulltree) {
         get_string('extrahelp_setting', 'qtype_brickbuild'),
         0
     ));
+    $settings->add(new admin_setting_configtext(
+        'qtype_brickbuild/ldrawurl',
+        get_string('ldrawurl', 'qtype_brickbuild'),
+        get_string('ldrawurl_setting', 'qtype_brickbuild'),
+        \qtype_brickbuild\ldraw::DEFAULT_URL,
+        PARAM_URL
+    ));
 }

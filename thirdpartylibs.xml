@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<libraries>
+  <library>
+    <name>three.js</name>
+    <version>0.149.0</version>
+    <license>MIT</license>
+    <licenseversion></licenseversion>
+    <repository>https://github.com/mrdoob/three.js</repository>
+    <source>https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js</source>
+    <dependencies></dependencies>
+    <notes>Used by the 3D brick builder.</notes>
+  </library>
+</libraries>

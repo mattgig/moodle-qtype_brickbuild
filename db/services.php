@@ -27,7 +27,24 @@ defined('MOODLE_INTERNAL') || die();
 $functions = [
     'qtype_brickbuild_get_preview' => [
         'classname' => \qtype_brickbuild\external\get_preview::class,
+        'methodname' => 'execute',
         'description' => 'Drawings of the brick types and the answer model for the preview in the brickbuild question form.',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'moodle/question:add, moodle/question:editmine, moodle/question:editall',
+    ],
+    'qtype_brickbuild_get_preview3d' => [
+        'classname' => \qtype_brickbuild\external\get_preview3d::class,
+        'methodname' => 'execute',
+        'description' => 'Preview, swatches and validation for the 3D brick builder in the question form.',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'moodle/question:add, moodle/question:editmine, moodle/question:editall',
+    ],
+    'qtype_brickbuild_get_parts' => [
+        'classname' => \qtype_brickbuild\external\get_parts::class,
+        'methodname' => 'execute',
+        'description' => 'Part names and thumbnails for the visual 3D brick picker.',
         'type' => 'read',
         'ajax' => true,
         'capabilities' => 'moodle/question:add, moodle/question:editmine, moodle/question:editall',
