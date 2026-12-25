@@ -24,7 +24,8 @@ use core_external\external_value;
 use qtype_brickbuild;
 use qtype_brickbuild\ldraw;
 use qtype_brickbuild\ldrawcolours;
-use qtype_brickbuild\render3d;
+
+defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/question/type/brickbuild/questiontype.php');
@@ -121,7 +122,6 @@ class get_preview3d extends external_api {
             $colour = (string) $row['colour'];
             $quantity = max(0, (int) $row['quantity']);
             $error = '';
-            $html = '';
             if (!preg_match('/^[a-z0-9_.-]+$/i', $partnumber) || strlen($partnumber) > 80) {
                 $error = get_string('errorpartnumber', 'qtype_brickbuild', $partnumber);
             } else if (!isset($colours[$colour])) {
@@ -136,7 +136,6 @@ class get_preview3d extends external_api {
             if (!$error) {
                 $colourinfo = ldrawcolours::get($colour);
                 $label = $colourinfo['name'] . ' ' . $part['name'];
-                $html = render3d::thumbnail($part, $colour, $label);
                 $type = (object) [
                     'typeno' => $typeno,
                     'partnumber' => strtolower($part['partnumber']),
@@ -162,11 +161,10 @@ class get_preview3d extends external_api {
                     'depth' => $type->depth,
                     'height' => $type->height,
                     'period' => $type->period,
-                    'studs' => $type->studs,
                     'geometry' => $part,
                 ];
             }
-            $result['bricks'][] = ['typeno' => $typeno, 'html' => $html, 'error' => $error];
+            $result['bricks'][] = ['typeno' => $typeno, 'error' => $error];
         }
 
         $width = (int) $params['platewidth'];
@@ -224,7 +222,6 @@ class get_preview3d extends external_api {
         return new external_single_structure([
             'bricks' => new external_multiple_structure(new external_single_structure([
                 'typeno' => new external_value(PARAM_INT, 'Row of the brick type in the form'),
-                'html' => new external_value(PARAM_RAW, 'SVG thumbnail of the brick, empty on error'),
                 'error' => new external_value(PARAM_TEXT, 'Why the row cannot be used, or empty'),
             ])),
             'config' => new external_value(PARAM_RAW, 'JSON settings of the 3D builder'),

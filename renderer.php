@@ -188,23 +188,20 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             );
         }
         $picture = $this->get_picture($qa);
-        $drawnpicture = '';
+        $pictureurl = $picture ? $picture->out(false) : '';
         if (!$picture && !$question->is_free()) {
             $answer = $question->get_answer3d();
             if ($answer->count() && $types) {
-                $drawnpicture = render3d::render(
-                    $answer,
-                    $types,
-                    [(int) $question->platewidth, (int) $question->platedepth],
-                    null,
-                    $this->get_imagealt($question)
-                );
+                $pictureurl = $this->get_answer_picture($question, $qa, $types, $answer);
             }
         }
         $canvaslabel = $model->count()
             ? get_string('canvaslabel', 'qtype_brickbuild', $question->summarise_response($response))
             : get_string('canvasempty', 'qtype_brickbuild');
         $review = '';
+        $reviewviewer = false;
+        $reviewid = '';
+        $reviewconfig = '';
         if ($options->readonly) {
             $review = render3d::render(
                 $model,
@@ -213,6 +210,26 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 $matches,
                 $canvaslabel
             );
+            if ($types) {
+                $reviewviewer = true;
+                $reviewid = $idprefix . '-review';
+                $rconfig = $this->get_config3d($question, $qa, [], null);
+                $rconfig['readonly'] = true;
+                $rconfig['model'] = $model->to_string();
+                $rconfig['guide'] = [];
+                $rconfig['locked'] = [];
+                $rconfig['hint'] = null;
+                $rconfig['showgrid'] = false;
+                $rconfig['marks'] = null;
+                if ($showcorrectness && $matches !== null) {
+                    $markslist = [];
+                    for ($i = 0; $i < $model->count(); $i++) {
+                        $markslist[] = isset($matches[$i]);
+                    }
+                    $rconfig['marks'] = $markslist;
+                }
+                $reviewconfig = json_encode($rconfig, JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+            }
         }
         $locked = [];
         $hint = null;
@@ -228,16 +245,18 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 }
             }
         }
-        $config = $this->get_config3d($question, $qa, $types, $locked, $hint);
+        $config = $this->get_config3d($question, $qa, $locked, $hint);
         $context = [
             'id' => $idprefix,
             'questiontext' => $question->format_questiontext($qa),
             'readonly' => $options->readonly,
             'freebuild' => $question->is_free(),
-            'pictureurl' => $picture ? $picture->out(false) : '',
+            'pictureurl' => $pictureurl,
             'imagealt' => $this->get_imagealt($question),
-            'drawnpicture' => $drawnpicture,
             'review' => $review,
+            'reviewviewer' => $reviewviewer,
+            'reviewid' => $reviewid,
+            'reviewconfig' => $reviewconfig,
             'fieldname' => $qa->get_qt_field_name($question->field_name()),
             'value' => $model->to_string(),
             'config' => json_encode($config, JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}',
@@ -252,6 +271,9 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
         $output = $this->render_from_template('qtype_brickbuild/question3d', $context);
         if (!$options->readonly && $types) {
             $this->page->requires->js_call_amd('qtype_brickbuild/builder3d', 'init', [$idprefix]);
+        }
+        if ($reviewviewer) {
+            $this->page->requires->js_call_amd('qtype_brickbuild/builder3d', 'initViewer', [$reviewid]);
         }
         if ($this->get_audio_url($qa)) {
             $this->page->requires->js_call_amd('qtype_brickbuild/audio', 'init', [$idprefix]);
@@ -345,7 +367,6 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
      *
      * @param qtype_brickbuild_question $question
      * @param question_attempt $qa
-     * @param \stdClass[] $types with geometry.
      * @param string[] $locked locked brick strings.
      * @param array|null $hint next hint brick.
      * @return array
@@ -353,7 +374,6 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
     protected function get_config3d(
         qtype_brickbuild_question $question,
         question_attempt $qa,
-        array $types,
         array $locked,
         ?array $hint
     ): array {
@@ -372,7 +392,6 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 'depth' => (int) $type->depth,
                 'height' => (int) $type->height,
                 'period' => (int) $type->period,
-                'studs' => $type->studs,
                 'geometryurl' => $this->get_geometry_url($question, $qa, (int) $typeno),
             ];
         }
@@ -456,7 +475,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
         $bricks = $model->get_bricks();
         foreach (array_keys($matches) as $i) {
             $brick = $bricks[$i];
-            $right[] = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['r']}";
+            $right[] = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
         }
         $next = null;
         $found = array_flip($matches);
@@ -467,7 +486,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                     'x' => $brick['x'] - $dx,
                     'y' => $brick['y'] - $dy,
                     'z' => $brick['z'] - $dz,
-                    'r' => $brick['r'],
+                    'o' => $brick['o'],
                 ];
                 break;
             }
@@ -861,6 +880,52 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
     }
 
     /**
+     * The pre-rendered answer picture for a 3D question.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param question_attempt $qa
+     * @param \stdClass[] $types with geometry
+     * @param model3d $answer
+     * @return string URL or data URI, or empty if rendering failed.
+     */
+    protected function get_answer_picture(
+        qtype_brickbuild_question $question,
+        question_attempt $qa,
+        array $types,
+        model3d $answer
+    ): string {
+        $files = get_file_storage()->get_area_files(
+            $question->contextid,
+            'qtype_brickbuild',
+            qtype_brickbuild::FILEAREA_ANSWER,
+            $question->id,
+            'id',
+            false
+        );
+        foreach ($files as $file) {
+            if ($file->get_filename() === 'answer.png') {
+                return moodle_url::make_pluginfile_url(
+                    $question->contextid,
+                    'qtype_brickbuild',
+                    qtype_brickbuild::FILEAREA_ANSWER,
+                    $qa->get_usage_id() . '/' . $qa->get_slot() . '/' . $question->id,
+                    '/',
+                    'answer.png'
+                )->out(false);
+            }
+        }
+        $png = render3d::render_png(
+            $answer,
+            $types,
+            [(int) $question->platewidth, (int) $question->platedepth]
+        );
+        if ($png === null) {
+            return '';
+        }
+        return 'data:image/png;base64,' . base64_encode($png);
+    }
+
+    /**
      * The URL of the uploaded picture, if the question uses one.
      *
      * @param question_attempt $qa
@@ -916,15 +981,46 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 return '';
             }
             $types = $this->get_types3d($question);
+            $answer = $question->get_answer3d();
             $svg = render3d::render(
-                $question->get_answer3d(),
+                $answer,
                 $types,
                 [(int) $question->platewidth, (int) $question->platedepth],
                 null,
                 $this->get_imagealt($question)
             );
+            $fallback = html_writer::div($svg, 'brickbuild-correct-model');
+            if ($types) {
+                $id = $qa->get_outer_question_div_unique_id() . '-bb3-answer';
+                $config = $this->get_config3d($question, $qa, [], null);
+                $config['readonly'] = true;
+                $config['model'] = $answer->to_string();
+                $config['guide'] = [];
+                $config['locked'] = [];
+                $config['hint'] = null;
+                $config['showgrid'] = false;
+                $config['marks'] = null;
+                $configjson = json_encode($config, JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+                $this->page->requires->js_call_amd('qtype_brickbuild/builder3d', 'initViewer', [$id]);
+                $viewer = html_writer::div(
+                    html_writer::tag('canvas', '', [
+                        'data-region' => 'view',
+                        'class' => 'brickbuild3d-canvas',
+                    ])
+                    . html_writer::div($fallback, '', ['data-region' => 'fallback']),
+                    'brickbuild3d-picture-viewer brickbuild3d-review-viewer',
+                    [
+                        'id' => $id,
+                        'data-config' => $configjson,
+                        'role' => 'img',
+                        'aria-label' => $this->get_imagealt($question),
+                    ]
+                );
+                return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
+                    . $viewer;
+            }
             return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
-                . html_writer::div($svg, 'brickbuild-correct-model');
+                . $fallback;
         }
         $context = $this->get_model_context(
             $question,

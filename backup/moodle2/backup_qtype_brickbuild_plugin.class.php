@@ -86,6 +86,7 @@ class backup_qtype_brickbuild_plugin extends backup_qtype_plugin {
             'brickimage' => 'question_created',
             'questionaudio' => 'question_created',
             'partgeometry' => 'question_created',
+            'answerpicture' => 'question_created',
         ];
     }
 }

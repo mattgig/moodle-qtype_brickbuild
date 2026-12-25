@@ -45,6 +45,9 @@ class qtype_brickbuild extends question_type {
     /** File area holding the converted 3D part geometry files (itemid is the question id). */
     const FILEAREA_GEOMETRY = 'partgeometry';
 
+    /** File area holding the pre-rendered 3D answer picture (itemid is the question id). */
+    const FILEAREA_ANSWER = 'answerpicture';
+
     /** Builder mode: the 2D picture builder. */
     const BUILDER_2D = 0;
 
@@ -253,6 +256,36 @@ class qtype_brickbuild extends question_type {
     }
 
     /**
+     * Decode and validate a PNG data URL submitted by the teacher form.
+     *
+     * @param string $data
+     * @return string|null PNG bytes, or null if invalid or too large.
+     */
+    public static function decode_answer_picture_data(string $data): ?string {
+        $data = trim($data);
+        if (!preg_match('/^data:image\/png;base64,([A-Za-z0-9+\/=]+)$/', $data, $matches)) {
+            return null;
+        }
+        $png = base64_decode($matches[1], true);
+        if (!is_string($png) || $png === '' || strlen($png) > 5 * 1024 * 1024) {
+            return null;
+        }
+        if (strncmp($png, "\x89PNG\r\n\x1a\n", 8) !== 0) {
+            return null;
+        }
+        if (function_exists('getimagesizefromstring')) {
+            $info = getimagesizefromstring($png);
+            if (
+                !$info || ($info[2] ?? 0) !== IMAGETYPE_PNG || $info[0] < 32 || $info[1] < 32
+                    || $info[0] > 2400 || $info[1] > 2400
+            ) {
+                return null;
+            }
+        }
+        return $png;
+    }
+
+    /**
      * 3D brick type rows from the JSON used by the visual brick picker.
      *
      * @param string $json
@@ -370,7 +403,7 @@ class qtype_brickbuild extends question_type {
         if ($rejected) {
             [$brick, $reason] = $rejected[0];
             return get_string('errormodel' . $reason, 'qtype_brickbuild', (object) [
-                'brick' => "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['r']}",
+                'brick' => "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}",
                 'type' => $brick['type'],
             ]);
         }
@@ -526,7 +559,14 @@ class qtype_brickbuild extends question_type {
     #[\Override]
     public function move_files($questionid, $oldcontextid, $newcontextid) {
         parent::move_files($questionid, $oldcontextid, $newcontextid);
-        foreach ([self::FILEAREA_IMAGE, self::FILEAREA_AUDIO, self::FILEAREA_GEOMETRY] as $filearea) {
+        foreach (
+            [
+                self::FILEAREA_IMAGE,
+                self::FILEAREA_AUDIO,
+                self::FILEAREA_GEOMETRY,
+                self::FILEAREA_ANSWER,
+            ] as $filearea
+        ) {
             get_file_storage()->move_area_files_to_new_context(
                 $oldcontextid,
                 $newcontextid,
@@ -545,6 +585,7 @@ class qtype_brickbuild extends question_type {
         get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_IMAGE, $questionid);
         get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_AUDIO, $questionid);
         get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_GEOMETRY, $questionid);
+        get_file_storage()->delete_area_files($contextid, 'qtype_brickbuild', self::FILEAREA_ANSWER, $questionid);
         $this->delete_files_in_combined_feedback($questionid, $contextid);
         $this->delete_files_in_hints($questionid, $contextid);
     }
@@ -698,10 +739,18 @@ class qtype_brickbuild extends question_type {
                 self::FILEAREA_GEOMETRY,
                 $formdata->id
             );
+            get_file_storage()->delete_area_files(
+                $formdata->context->id,
+                'qtype_brickbuild',
+                self::FILEAREA_ANSWER,
+                $formdata->id
+            );
         } else {
             $DB->delete_records(self::BRICKS3_TABLE, ['questionid' => $formdata->id]);
             $fs = get_file_storage();
             $fs->delete_area_files($formdata->context->id, 'qtype_brickbuild', self::FILEAREA_GEOMETRY, $formdata->id);
+            $fs->delete_area_files($formdata->context->id, 'qtype_brickbuild', self::FILEAREA_ANSWER, $formdata->id);
+            $rendertypes = [];
             foreach ($types3 as $typeno => $record) {
                 $record->questionid = $formdata->id;
                 $DB->insert_record(self::BRICKS3_TABLE, $record);
@@ -713,6 +762,32 @@ class qtype_brickbuild extends question_type {
                     'filepath' => '/',
                     'filename' => "part-{$typeno}.json",
                 ], json_encode($geometries[$typeno], JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}');
+                $rt = clone $record;
+                $rt->geometry = $geometries[$typeno];
+                $rendertypes[$typeno] = $rt;
+            }
+            if (
+                ($formdata->imagesource ?? null) != qtype_brickbuild_question::IMAGE_UPLOADED
+                    && $clean3->count() && $rendertypes
+            ) {
+                $png = self::decode_answer_picture_data($formdata->answerpicturedata ?? '');
+                if ($png === null) {
+                    $png = \qtype_brickbuild\render3d::render_png(
+                        $clean3,
+                        $rendertypes,
+                        [(int) $formdata->platewidth, (int) $formdata->platedepth]
+                    );
+                }
+                if ($png !== null) {
+                    $fs->create_file_from_string([
+                        'contextid' => $formdata->context->id,
+                        'component' => 'qtype_brickbuild',
+                        'filearea' => self::FILEAREA_ANSWER,
+                        'itemid' => $formdata->id,
+                        'filepath' => '/',
+                        'filename' => 'answer.png',
+                    ], $png);
+                }
             }
         }
 
@@ -913,11 +988,6 @@ class qtype_brickbuild extends question_type {
         if ($audioxml) {
             $question->questionaudio = $format->import_files_as_draft($audioxml);
         }
-        $geomxml = $format->getpath($data, ['#', 'partgeometry', 0, '#', 'file'], []);
-        if ($geomxml) {
-            $question->partgeometry = $format->import_files_as_draft($geomxml);
-        }
-
         $format->import_combined_feedback($question, $data, true);
         $format->import_hints($question, $data, true, true, $format->get_format($question->questiontextformat));
 
@@ -966,16 +1036,6 @@ class qtype_brickbuild extends question_type {
         if ($audio = $format->write_files($files)) {
             $output .= "    <questionaudio>\n      {$audio}    </questionaudio>\n";
         }
-        $files = get_file_storage()->get_area_files(
-            $question->contextid,
-            'qtype_brickbuild',
-            self::FILEAREA_GEOMETRY,
-            $question->id
-        );
-        if ($geometry = $format->write_files($files)) {
-            $output .= "    <partgeometry>\n      {$geometry}    </partgeometry>\n";
-        }
-
         $output .= $format->write_combined_feedback($options, $question->id, $question->contextid);
         return $output;
     }

@@ -511,6 +511,7 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
                     qtype_brickbuild::FILEAREA_IMAGE,
                     qtype_brickbuild::FILEAREA_AUDIO,
                     qtype_brickbuild::FILEAREA_GEOMETRY,
+                    qtype_brickbuild::FILEAREA_ANSWER,
                 ])
         ) {
             return (int) ($args[0] ?? 0) === (int) $this->id;

@@ -45,7 +45,6 @@
         <figure class="brickbuild-picture">
             <figcaption>{{picturecaption}}</figcaption>
             {{#pictureurl}}<img src="{{{pictureurl}}}" alt="{{imagealt}}" class="img-fluid">{{/pictureurl}}
-            {{#drawnpicture}}{{{drawnpicture}}}{{/drawnpicture}}
         </figure>
         <figure class="brickbuild-build">
             <figcaption>{{canvascaption}}</figcaption>
@@ -58,7 +57,14 @@
         {{#readonly}}
         <figure class="brickbuild-build brickbuild3d-review">
             <figcaption>{{canvascaption}}</figcaption>
-            <div data-region="review">{{{review}}}</div>
+            {{#reviewviewer}}
+            <div class="brickbuild3d-picture-viewer brickbuild3d-review-viewer" id="{{reviewid}}"
+                 data-config="{{reviewconfig}}" role="img" aria-label="{{label}}">
+                <canvas data-region="view" class="brickbuild3d-canvas"></canvas>
+                <div data-region="fallback">{{{review}}}</div>
+            </div>
+            {{/reviewviewer}}
+            {{^reviewviewer}}<div data-region="review">{{{review}}}</div>{{/reviewviewer}}
         </figure>
         {{/readonly}}
     </div>

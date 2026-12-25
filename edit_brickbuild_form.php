@@ -340,6 +340,8 @@ class qtype_brickbuild_edit_form extends question_edit_form {
         $mform->addHelpButton('bricks3picker', 'bricktype3', 'qtype_brickbuild');
         $mform->addElement('hidden', 'bricks3json', '[]');
         $mform->setType('bricks3json', PARAM_RAW);
+        $mform->addElement('hidden', 'answerpicturedata', '');
+        $mform->setType('answerpicturedata', PARAM_RAW);
     }
 
     /**

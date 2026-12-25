@@ -29,24 +29,147 @@ const S = 20;
 const P = 8;
 const ROOTS = new WeakMap();
 
-const compare = (a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z) || (a.type - b.type) || (a.r - b.r);
+const compare = (a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z)
+    || (a.type - b.type) || ((a.o ?? 0) - (b.o ?? 0));
 
 const parseModel = (value) => (value || '').split(';')
-    .map((part) => part.trim().match(/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),([0-3])$/))
-    .filter((m) => m)
+    .map((part) => part.trim().match(/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,2})$/))
+    .filter((m) => m && Number(m[5]) < 24)
     .map((m) => ({
         type: Number(m[1]),
         x: Number(m[2]),
         y: Number(m[3]),
         z: Number(m[4]),
-        r: Number(m[5]),
+        o: Number(m[5]),
     }))
     .sort(compare);
 
 const formatModel = (bricks) => [...bricks].sort(compare)
-    .map((b) => `${b.type}:${b.x},${b.y},${b.z},${b.r}`).join(';');
+    .map((b) => `${b.type}:${b.x},${b.y},${b.z},${b.o ?? 0}`).join(';');
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+const matrixMul = (a, b) => {
+    const r = new Array(9).fill(0);
+    for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+            for (let k = 0; k < 3; k++) {
+                r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j];
+            }
+        }
+    }
+    return r;
+};
+
+const axisMatrix = (axis, dir) => {
+    const d = dir >= 0 ? 1 : -1;
+    if (axis === 'X') {
+        return d > 0 ? [1, 0, 0, 0, 0, -1, 0, 1, 0] : [1, 0, 0, 0, 0, 1, 0, -1, 0];
+    }
+    if (axis === 'Z') {
+        return d > 0 ? [0, -1, 0, 1, 0, 0, 0, 0, 1] : [0, 1, 0, -1, 0, 0, 0, 0, 1];
+    }
+    return d > 0 ? [0, 0, 1, 0, 1, 0, -1, 0, 0] : [0, 0, -1, 0, 1, 0, 1, 0, 0];
+};
+
+const orientationData = (() => {
+    const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    const all = new Map();
+    for (const p of perms) {
+        for (const s0 of [-1, 1]) {
+            for (const s1 of [-1, 1]) {
+                for (const s2 of [-1, 1]) {
+                    const m = new Array(9).fill(0);
+                    m[p[0]] = s0;
+                    m[3 + p[1]] = s1;
+                    m[6 + p[2]] = s2;
+                    const det = m[0] * (m[4] * m[8] - m[5] * m[7])
+                        - m[1] * (m[3] * m[8] - m[5] * m[6])
+                        + m[2] * (m[3] * m[7] - m[4] * m[6]);
+                    if (det === 1) {
+                        all.set(m.join(','), m);
+                    }
+                }
+            }
+        }
+    }
+    const sortedKeys = [...all.keys()].sort();
+    const y = axisMatrix('Y', 1);
+    const y2 = matrixMul(y, y);
+    const y3 = matrixMul(y2, y);
+    const pure = [[1, 0, 0, 0, 1, 0, 0, 0, 1], y, y2, y3];
+    const list = [];
+    const index = new Map();
+    for (const m of pure) {
+        const key = m.join(',');
+        if (!index.has(key)) {
+            index.set(key, list.length);
+            list.push(m);
+        }
+    }
+    for (const key of sortedKeys) {
+        if (!index.has(key)) {
+            index.set(key, list.length);
+            list.push(all.get(key));
+        }
+    }
+    return {list, index};
+})();
+
+const orientationMatrix = (o) => orientationData.list[((Number(o) || 0) % 24 + 24) % 24];
+
+const rotateOrientation = (o, axis, dir) => {
+    const m = matrixMul(axisMatrix(axis, dir), orientationMatrix(o));
+    return orientationData.index.get(m.join(',')) ?? o;
+};
+
+const normaliseOrientation = (o, type) => {
+    let v = ((Number(o) || 0) % 24 + 24) % 24;
+    if (v < 4) {
+        const period = Math.max(1, Number(type?.period) || 4);
+        v %= period;
+    }
+    return v;
+};
+
+const rotatedMin = (wldu, dldu, hldu, o) => {
+    const m = orientationMatrix(o);
+    const lo = [-wldu / 2, 0, -dldu / 2];
+    const hi = [wldu / 2, hldu, dldu / 2];
+    const out = [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+        let sum = 0;
+        for (let j = 0; j < 3; j++) {
+            const c = m[i * 3 + j];
+            sum += c >= 0 ? c * lo[j] : c * hi[j];
+        }
+        out[i] = sum;
+    }
+    return out;
+};
+
+const brickExtents = (brick, type) => {
+    const m = orientationMatrix(brick.o ?? 0);
+    const base = [type.width * S, type.height * P, type.depth * S];
+    return [0, 1, 2].map((i) => {
+        let sum = 0;
+        for (let j = 0; j < 3; j++) {
+            sum += Math.abs(m[i * 3 + j]) * base[j];
+        }
+        return sum;
+    });
+};
+
+const brickAabb = (brick, type) => {
+    const [w, h, d] = brickExtents(brick, type);
+    const x0 = brick.x * S;
+    const y0 = brick.y * P;
+    const z0 = brick.z * S;
+    return [x0, x0 + w, y0, y0 + h, z0, z0 + d];
+};
+
+const xzOverlap = (a, b) => a[0] < b[1] - 0.001 && b[0] < a[1] - 0.001
+    && a[4] < b[5] - 0.001 && b[4] < a[5] - 0.001;
 
 const loadGeometry = async(type) => {
     if (type.geometry) {
@@ -89,30 +212,29 @@ class Builder3d {
         this.root = root;
         this.field = field;
         this.config = config;
+        this.readonly = !!config.readonly;
         this.width = Number(config.platewidth) || 8;
         this.depth = Number(config.platedepth) || 8;
         this.maxheight = Number(config.maxheight) || 24;
         this.showgrid = !!config.showgrid;
         this.types = new Map(types.map((t) => [Number(t.typeno), t]));
-        this.geometries = geometries;
         this.geometry = new Map();
         this.materials = new Map();
-        this.bricks = parseModel(field ? field.value : '');
+        this.bricks = parseModel(field ? field.value : (config.model || ''));
         this.locked = new Set(config.locked || []);
         this.active = null;
         this.selected = -1;
-        this.cur = {x: 0, y: 0, z: 0, r: 0, off: 0};
+        this.cur = {x: 0, y: 0, z: 0, o: 0, off: 0};
         this.undoStack = [];
         this.redoStack = [];
         this.controlButtons = {};
-        this.counts = {};
         this.destroyed = false;
         this.abort = new AbortController();
         this.pointers = new Map();
         this.drag = null;
         this.carry = null;
-        this.highlighted = -1;
-        this.view = root.querySelector('[data-region="view"]');
+        this.view = root.querySelector('[data-region="stage"] > [data-region="view"]')
+            || root.querySelector('[data-region="view"]');
         this.stage = root.querySelector('[data-region="stage"]') || this.view.parentElement;
         this.tray = root.querySelector('[data-region="tray"]');
         this.status = root.querySelector('[data-region="status"]');
@@ -134,10 +256,13 @@ class Builder3d {
         }
         this.edgeDark = new THREE.LineBasicMaterial({color: 0x222222});
         this.edgeLight = new THREE.LineBasicMaterial({color: 0x666666});
+        this.markTextures = new Map();
 
         this.initScene();
-        this.buildControls();
-        this.buildTray();
+        if (!this.readonly) {
+            this.buildControls();
+            this.buildTray();
+        }
         this.bindEvents();
         this.refresh();
         if (!Builder3d.current) {
@@ -185,10 +310,11 @@ class Builder3d {
             }
             const gridgeo = new THREE.BufferGeometry();
             gridgeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-            this.scene.add(new THREE.LineSegments(
+            this.grid = new THREE.LineSegments(
                 gridgeo,
                 new THREE.LineBasicMaterial({color: 0x455a64, transparent: true, opacity: 0.55})
-            ));
+            );
+            this.scene.add(this.grid);
         }
         this.placed = new THREE.Group();
         this.overlay = new THREE.Group();
@@ -216,17 +342,20 @@ class Builder3d {
         return this.types.get(Number(typeno)) || null;
     }
 
-    dims(brick, type = null) {
+    extentsFor(brick, type = null) {
         const t = type || this.typeFor(brick.type);
         if (!t) {
-            return [1, 1];
+            return [S, P, S];
         }
-        return (brick.r % 2 === 1) ? [t.depth, t.width] : [t.width, t.depth];
+        return brickExtents({...brick, o: brick.o ?? 0}, t);
     }
 
-    height(brick) {
-        const t = this.typeFor(brick.type);
-        return t ? t.height : 1;
+    aabbFor(brick, type = null) {
+        const t = type || this.typeFor(brick.type);
+        if (!t) {
+            return [0, 0, 0, 0, 0, 0];
+        }
+        return brickAabb({...brick, o: brick.o ?? 0}, t);
     }
 
     createModel(brick, mode = 'normal') {
@@ -247,9 +376,21 @@ class Builder3d {
         group.add(mesh);
         const lineMaterial = type.colour === '0' ? this.edgeLight : this.edgeDark;
         group.add(new THREE.LineSegments(geo.lines, lineMaterial));
-        const [w, d] = this.dims(brick, type);
-        group.position.set((brick.x + w / 2 - this.width / 2) * S, brick.y * P, (brick.z + d / 2 - this.depth / 2) * S);
-        group.rotation.y = brick.r * Math.PI / 2;
+        const o = brick.o ?? 0;
+        const m = orientationMatrix(o);
+        const min = rotatedMin(type.width * S, type.depth * S, type.height * P, o);
+        group.position.set(
+            brick.x * S - min[0] - this.width * S / 2,
+            brick.y * P - min[1],
+            brick.z * S - min[2] - this.depth * S / 2
+        );
+        const mat4 = new THREE.Matrix4().set(
+            m[0], m[1], m[2], 0,
+            m[3], m[4], m[5], 0,
+            m[6], m[7], m[8], 0,
+            0, 0, 0, 1
+        );
+        group.quaternion.setFromRotationMatrix(mat4);
         group.userData.brick = brick;
         return group;
     }
@@ -279,8 +420,12 @@ class Builder3d {
             this.controlButtons[key] = b;
         };
         add('place', 'Place', 'Place the brick in your hand (Enter)', () => this.place(), 'primary');
-        add('rotatel', '\u27F2', 'Rotate left (Q)', () => this.rotate(-1));
-        add('rotater', '\u27F3', 'Rotate right (R)', () => this.rotate(1));
+        add('rotatel', '\u27F2', 'Rotate around Y axis left (Q)', () => this.rotate('Y', -1));
+        add('rotater', '\u27F3', 'Rotate around Y axis right (R)', () => this.rotate('Y', 1));
+        add('pitchl', 'X \u27F2', 'Tilt around X axis back (W)', () => this.rotate('X', -1));
+        add('pitchr', 'X \u27F3', 'Tilt around X axis forward (S)', () => this.rotate('X', 1));
+        add('rolll', 'Z \u27F2', 'Roll around Z axis left (A)', () => this.rotate('Z', -1));
+        add('rollr', 'Z \u27F3', 'Roll around Z axis right (D)', () => this.rotate('Z', 1));
         add('lift', '\u25B2', 'Lift one plate (Page Up)', () => this.lift(1));
         add('lower', '\u25BC', 'Lower one plate (Page Down)', () => this.lift(-1));
         add('move', 'Move', 'Move the selected brick (M)', () => this.startMoveSelected());
@@ -297,7 +442,7 @@ class Builder3d {
         if (b.place) {
             b.place.disabled = this.active === null;
         }
-        ['rotatel', 'rotater', 'lift', 'lower'].forEach((k) => {
+        ['rotatel', 'rotater', 'pitchl', 'pitchr', 'rolll', 'rollr', 'lift', 'lower'].forEach((k) => {
             if (b[k]) {
                 b[k].disabled = !canEdit;
             }
@@ -400,7 +545,7 @@ class Builder3d {
     }
 
     onKeyDown(e) {
-        if (Builder3d.current !== this || !this.root.isConnected) {
+        if (this.readonly || Builder3d.current !== this || !this.root.isConnected) {
             return;
         }
         if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
@@ -409,9 +554,13 @@ class Builder3d {
         const k = e.key.toLowerCase();
         const step = e.shiftKey ? 4 : 1;
         const actions = {
-            r: () => this.rotate(1),
-            e: () => this.rotate(1),
-            q: () => this.rotate(-1),
+            r: () => this.rotate('Y', 1),
+            e: () => this.rotate('Y', 1),
+            q: () => this.rotate('Y', -1),
+            w: () => this.rotate('X', -1),
+            s: () => this.rotate('X', 1),
+            a: () => this.rotate('Z', -1),
+            d: () => this.rotate('Z', 1),
             escape: () => this.cancel(),
             delete: () => this.removeSelected(),
             backspace: () => this.removeSelected(),
@@ -482,47 +631,39 @@ class Builder3d {
         this.dist = clamp(this.dist * factor, 80, 2500);
     }
 
-    sharesColumn(a, b) {
-        const [aw, ad] = this.dims(a);
-        const [bw, bd] = this.dims(b);
-        return a.x < b.x + bw && b.x < a.x + aw && a.z < b.z + bd && b.z < a.z + ad;
+    restsOn(low, high) {
+        const a = this.aabbFor(low);
+        const b = this.aabbFor(high);
+        if (!xzOverlap(a, b)) {
+            return false;
+        }
+        const top = a[3];
+        const bottom = b[2];
+        return bottom >= top - 0.001 && (bottom - top) < P - 0.001;
     }
 
     collides(brick, list) {
-        const [w, d] = this.dims(brick);
-        const h = this.height(brick);
-        if (brick.x < 0 || brick.z < 0 || brick.y < 0 || brick.x + w > this.width
-                || brick.z + d > this.depth || brick.y + h > this.maxheight) {
+        const type = this.typeFor(brick.type);
+        if (!type) {
+            return true;
+        }
+        const a = this.aabbFor(brick, type);
+        if (
+            brick.x < 0 || brick.z < 0 || brick.y < 0
+                || a[1] > this.width * S + 0.001
+                || a[5] > this.depth * S + 0.001
+                || a[3] > this.maxheight * P + 0.001
+        ) {
             return true;
         }
         return list.some((other) => {
             if (other === brick) {
                 return false;
             }
-            return this.sharesColumn(brick, other)
-                && brick.y < other.y + this.height(other)
-                && other.y < brick.y + h;
-        });
-    }
-
-    studsMeet(low, high) {
-        const lowType = this.typeFor(low.type);
-        const highType = this.typeFor(high.type);
-        if (!lowType || !highType || low.y + lowType.height !== high.y) {
-            return false;
-        }
-        const [w, d] = this.dims(low, lowType);
-        const [hw, hd] = this.dims(high, highType);
-        const studs = lowType.studs || [];
-        return studs.some((stud) => {
-            let sx = stud[0];
-            let sz = stud[1];
-            for (let i = 0; i < low.r; i++) {
-                [sx, sz] = [sz, -sx];
-            }
-            const x = Math.floor(low.x + w / 2 + sx / S);
-            const z = Math.floor(low.z + d / 2 + sz / S);
-            return x >= high.x && x < high.x + hw && z >= high.z && z < high.z + hd;
+            const b = this.aabbFor(other);
+            return a[0] < b[1] - 0.001 && b[0] < a[1] - 0.001
+                && a[2] < b[3] - 0.001 && b[2] < a[3] - 0.001
+                && a[4] < b[5] - 0.001 && b[4] < a[5] - 0.001;
         });
     }
 
@@ -533,7 +674,7 @@ class Builder3d {
         if (brick.y === 0) {
             return true;
         }
-        return others.some((other) => other !== brick && this.studsMeet(other, brick));
+        return others.some((other) => other !== brick && this.restsOn(other, brick));
     }
 
     allSupported(list) {
@@ -552,7 +693,7 @@ class Builder3d {
                 let ok = brick.y === 0;
                 if (!ok) {
                     for (let j = 0; j < list.length; j++) {
-                        if (supported.has(j) && this.studsMeet(list[j], brick)) {
+                        if (supported.has(j) && this.restsOn(list[j], brick)) {
                             ok = true;
                             break;
                         }
@@ -620,12 +761,12 @@ class Builder3d {
             }
             this.active = Number(typeno);
             this.selected = -1;
-            const [w, d] = this.dims({type: Number(typeno), r: 0});
+            const ext = this.extentsFor({type: Number(typeno), o: 0});
             this.cur = {
-                x: Math.floor((this.width - w) / 2),
-                z: Math.floor((this.depth - d) / 2),
+                x: Math.floor((this.width * S - ext[0]) / (2 * S)),
+                z: Math.floor((this.depth * S - ext[2]) / (2 * S)),
                 y: 0,
-                r: 0,
+                o: 0,
                 off: 0,
             };
             this.settle();
@@ -648,23 +789,37 @@ class Builder3d {
             return;
         }
         const type = this.typeFor(this.active);
-        const [w, d] = this.dims({type: this.active, r: this.cur.r});
-        this.cur.x = clamp(this.cur.x, 0, Math.max(0, this.width - w));
-        this.cur.z = clamp(this.cur.z, 0, Math.max(0, this.depth - d));
-        const probe = {type: this.active, x: this.cur.x, y: 0, z: this.cur.z, r: this.cur.r};
-        const top = Math.max(0, ...this.bricks.filter((o) => this.sharesColumn(probe, o))
-            .map((o) => o.y + this.height(o)));
-        this.cur.y = clamp(Math.max(0, top + this.cur.off), 0, Math.max(0, this.maxheight - type.height));
+        const probe = {type: this.active, x: this.cur.x, y: 0, z: this.cur.z, o: this.cur.o};
+        const ext = this.extentsFor(probe, type);
+        const maxX = Math.max(0, Math.floor((this.width * S - ext[0] + 0.001) / S));
+        const maxZ = Math.max(0, Math.floor((this.depth * S - ext[2] + 0.001) / S));
+        this.cur.x = clamp(this.cur.x, 0, maxX);
+        this.cur.z = clamp(this.cur.z, 0, maxZ);
+        probe.x = this.cur.x;
+        probe.z = this.cur.z;
+        const pa = this.aabbFor(probe, type);
+        const tops = [];
+        this.bricks.forEach((other) => {
+            const oa = this.aabbFor(other);
+            if (oa[0] < pa[1] - 0.001 && pa[0] < oa[1] - 0.001
+                    && oa[4] < pa[5] - 0.001 && pa[4] < oa[5] - 0.001) {
+                tops.push(oa[3]);
+            }
+        });
+        const top = tops.length ? Math.max(0, ...tops) : 0;
+        const baseY = Math.ceil((top - 0.000001) / P);
+        const maxY = Math.max(0, Math.floor((this.maxheight * P - ext[1] + 0.001) / P));
+        this.cur.y = clamp(Math.max(0, baseY + this.cur.off), 0, maxY);
     }
 
     previewBrick() {
-        const period = Math.max(1, this.typeFor(this.active)?.period || 4);
+        const type = this.typeFor(this.active);
         return {
             type: this.active,
             x: this.cur.x,
             y: this.cur.y,
             z: this.cur.z,
-            r: this.cur.r % period,
+            o: normaliseOrientation(this.cur.o, type),
         };
     }
 
@@ -762,7 +917,7 @@ class Builder3d {
     }
 
     isLocked(brick) {
-        return this.locked.has(`${brick.type}:${brick.x},${brick.y},${brick.z},${brick.r}`);
+        return this.locked.has(`${brick.type}:${brick.x},${brick.y},${brick.z},${brick.o ?? 0}`);
     }
 
     removeSelected() {
@@ -804,19 +959,20 @@ class Builder3d {
         this.bricks = rest;
         this.active = brick.type;
         this.selected = -1;
-        this.cur = {x: brick.x, y: brick.y, z: brick.z, r: brick.r, off: 0};
+        this.cur = {x: brick.x, y: brick.y, z: brick.z, o: brick.o ?? 0, off: 0};
         return true;
     }
 
-    rotate(n) {
+    rotate(axis, dir) {
         if (!this.ensureActiveFromSelection()) {
             return;
         }
-        const old = this.dims({type: this.active, r: this.cur.r});
-        this.cur.r = (this.cur.r + n + 4) % 4;
-        const now = this.dims({type: this.active, r: this.cur.r});
-        this.cur.x += Math.trunc((old[0] - now[0]) / 2);
-        this.cur.z += Math.trunc((old[1] - now[1]) / 2);
+        const type = this.typeFor(this.active);
+        const old = this.extentsFor({type: this.active, o: this.cur.o}, type);
+        this.cur.o = rotateOrientation(this.cur.o ?? 0, axis, dir);
+        const now = this.extentsFor({type: this.active, o: this.cur.o}, type);
+        this.cur.x += Math.trunc((old[0] - now[0]) / (2 * S));
+        this.cur.z += Math.trunc((old[2] - now[2]) / (2 * S));
         this.settle();
         this.refresh();
     }
@@ -856,7 +1012,7 @@ class Builder3d {
         }
         this.active = brick.type;
         this.selected = -1;
-        this.cur = {x: brick.x, y: 0, z: brick.z, r: brick.r, off: 0};
+        this.cur = {x: brick.x, y: 0, z: brick.z, o: brick.o ?? 0, off: 0};
         this.settle();
         this.refresh();
     }
@@ -895,12 +1051,12 @@ class Builder3d {
             normal.negate();
         }
         const at = hit.point.clone().addScaledVector(normal, 1);
-        const [w, d] = this.dims({type: this.active, r: this.cur.r});
+        const ext = this.extentsFor({type: this.active, o: this.cur.o});
         const oldx = this.cur.x;
         const oldz = this.cur.z;
         const oldy = this.cur.y;
-        this.cur.x = Math.round(at.x / S + this.width / 2 - w / 2);
-        this.cur.z = Math.round(at.z / S + this.depth / 2 - d / 2);
+        this.cur.x = Math.round((at.x + this.width * S / 2 - ext[0] / 2) / S);
+        this.cur.z = Math.round((at.z + this.depth * S / 2 - ext[2] / 2) / S);
         this.cur.off = 0;
         this.settle();
         if (this.cur.x !== oldx || this.cur.z !== oldz || this.cur.y !== oldy) {
@@ -937,6 +1093,9 @@ class Builder3d {
             return;
         }
         this.drag = {x: e.clientX, y: e.clientY, moved: false, mode: 'orbit', button: e.button};
+        if (this.readonly) {
+            return;
+        }
         if (e.button === 2) {
             if (this.active !== null) {
                 this.drag.mode = 'context';
@@ -1006,6 +1165,12 @@ class Builder3d {
 
     onPointerUp(e) {
         this.pointers.delete(e.pointerId);
+        if (this.readonly) {
+            if (!this.pointers.size) {
+                this.drag = null;
+            }
+            return;
+        }
         if (this.drag?.mode === 'slide') {
             if (this.active !== null) {
                 this.place();
@@ -1015,7 +1180,7 @@ class Builder3d {
             }
         } else if (this.drag?.mode === 'context') {
             if (this.active !== null) {
-                this.rotate(1);
+                this.rotate('Y', 1);
             }
         } else if (this.drag?.mode === 'ghost') {
             this.targetFromEvent(e);
@@ -1051,20 +1216,68 @@ class Builder3d {
         this.updateField();
     }
 
+    markTexture(correct) {
+        if (!this.markTextures.has(correct)) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64;
+            canvas.height = 64;
+            const g = canvas.getContext('2d');
+            g.beginPath();
+            g.arc(32, 32, 28, 0, Math.PI * 2);
+            g.fillStyle = correct ? '#2e7d32' : '#c62828';
+            g.fill();
+            g.lineWidth = 4;
+            g.strokeStyle = '#ffffff';
+            g.stroke();
+            g.strokeStyle = '#ffffff';
+            g.lineWidth = 7;
+            g.lineCap = 'round';
+            g.lineJoin = 'round';
+            g.beginPath();
+            if (correct) {
+                g.moveTo(16, 33);
+                g.lineTo(28, 45);
+                g.lineTo(48, 20);
+            } else {
+                g.moveTo(20, 20);
+                g.lineTo(44, 44);
+                g.moveTo(44, 20);
+                g.lineTo(20, 44);
+            }
+            g.stroke();
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.encoding = THREE.sRGBEncoding;
+            this.markTextures.set(correct, texture);
+        }
+        return this.markTextures.get(correct);
+    }
+
     rebuildPlaced() {
         this.placed.clear();
+        const marks = this.readonly && Array.isArray(this.config.marks) ? this.config.marks : null;
+        const markSize = Math.max(24, Math.max(this.width, this.depth) * S * 0.045);
         this.bricks.forEach((brick, index) => {
             const model = this.createModel(brick, 'normal');
             model.userData.index = index;
             model.traverse((o) => {
                 o.userData.index = index;
             });
+            const box = new THREE.Box3().setFromObject(model);
+            if (marks && marks[index] !== null && marks[index] !== undefined) {
+                const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+                    map: this.markTexture(!!marks[index]),
+                    depthTest: false,
+                    depthWrite: false,
+                    transparent: true,
+                }));
+                box.getCenter(sprite.position);
+                sprite.scale.set(markSize, markSize, 1);
+                sprite.renderOrder = 10;
+                this.placed.add(sprite);
+            }
             this.placed.add(model);
-            if (index === this.selected) {
-                const box = new THREE.Box3().setFromObject(model);
-                if (!box.isEmpty()) {
-                    this.placed.add(new THREE.Box3Helper(box, 0xff9800));
-                }
+            if (index === this.selected && !box.isEmpty()) {
+                this.placed.add(new THREE.Box3Helper(box, 0xff9800));
             }
         });
     }
@@ -1122,7 +1335,7 @@ class Builder3d {
     }
 
     updateField() {
-        if (!this.field) {
+        if (!this.field || this.readonly) {
             return;
         }
         const value = formatModel(this.bricks);
@@ -1130,6 +1343,60 @@ class Builder3d {
             this.field.value = value;
             this.field.dispatchEvent(new Event('change', {bubbles: true}));
         }
+    }
+
+    captureImage(width = 960, height = 720) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        let renderer;
+        try {
+            renderer = new THREE.WebGLRenderer({
+                canvas,
+                antialias: true,
+                preserveDrawingBuffer: true,
+            });
+        } catch {
+            return '';
+        }
+        const oldOverlay = this.overlay.visible;
+        const oldGuide = this.guideGroup.visible;
+        const oldGrid = this.grid ? this.grid.visible : false;
+        this.overlay.visible = false;
+        this.guideGroup.visible = false;
+        if (this.grid) {
+            this.grid.visible = false;
+        }
+        const cam = this.camera.clone();
+        cam.aspect = width / height;
+        cam.updateProjectionMatrix();
+        const cy = Math.min(this.maxheight * P * 0.3, 40);
+        cam.position.set(
+            Math.sin(this.phi) * Math.sin(this.theta),
+            Math.cos(this.phi),
+            Math.sin(this.phi) * Math.cos(this.theta)
+        ).multiplyScalar(this.dist).add(new THREE.Vector3(0, cy, 0));
+        cam.lookAt(0, cy, 0);
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+        renderer.render(this.scene, cam);
+        let url = '';
+        try {
+            url = canvas.toDataURL('image/png');
+        } catch {
+            url = '';
+        }
+        if (renderer.forceContextLoss) {
+            renderer.forceContextLoss();
+        }
+        renderer.dispose();
+        this.overlay.visible = oldOverlay;
+        this.guideGroup.visible = oldGuide;
+        if (this.grid) {
+            this.grid.visible = oldGrid;
+        }
+        return url;
     }
 
     destroy() {
@@ -1149,6 +1416,7 @@ class Builder3d {
             }
         });
         this.materials.forEach((mat) => mat.dispose());
+        this.markTextures.forEach((tex) => tex.dispose());
         if (Builder3d.current === this) {
             Builder3d.current = null;
         }
@@ -1188,7 +1456,6 @@ export const attach = async(root, field, config) => {
                 depth: Number(raw.depth) || geometry.d,
                 height: Number(raw.height) || geometry.h,
                 period: Number(raw.period) || geometry.period || 4,
-                studs: raw.studs || geometry.studs || [],
                 geometry,
             };
             types.push(type);
@@ -1225,5 +1492,37 @@ export const init = (id) => {
     Builder3d.current = null;
     attach(root, field, config).catch(() => {
         // Leave the page usable even if WebGL or geometry fails.
+    });
+};
+
+/**
+ * Initialise a read-only 3D viewer, used for the question picture.
+ *
+ * @param {string} id
+ */
+export const initViewer = (id) => {
+    const root = document.getElementById(id);
+    if (!root) {
+        return;
+    }
+    let config = {};
+    try {
+        config = JSON.parse(root.dataset.config || '{}');
+    } catch {
+        return;
+    }
+    config.readonly = true;
+    const showFallback = () => root.classList.add('brickbuild3d-fallback');
+    attach(root, null, config).then((builder) => {
+        if (builder) {
+            const fallback = root.querySelector('[data-region="fallback"]');
+            if (fallback) {
+                fallback.remove();
+            }
+        } else {
+            showFallback();
+        }
+    }).catch(() => {
+        showFallback();
     });
 };

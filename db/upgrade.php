@@ -134,5 +134,10 @@ function xmldb_qtype_brickbuild_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122401, 'qtype', 'brickbuild');
     }
 
+    if ($oldversion < 2026122402) {
+        // Server-side rendered answer pictures and cleaned 3D code paths.
+        upgrade_plugin_savepoint(true, 2026122402, 'qtype', 'brickbuild');
+    }
+
     return true;
 }

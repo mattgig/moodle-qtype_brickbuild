@@ -110,7 +110,6 @@ export const init = (contextId) => {
     let timer = null;
     let latest = 0;
     let builder = null;
-    let ownChange = false;
 
     const colourInfo = (code) => colours[String(code)] || {name: 'Colour ' + code, hex: '#999999'};
 
@@ -612,9 +611,7 @@ export const init = (contextId) => {
     };
     const writeTypes = (noRerender = false) => {
         if (hidden) {
-            ownChange = true;
             hidden.value = JSON.stringify(types);
-            ownChange = false;
         }
         if (!noRerender) {
             renderTray();
@@ -663,8 +660,21 @@ export const init = (contextId) => {
         }
     });
     answerField?.addEventListener('input', () => {
-        if (!ownChange && String(field('buildermode')?.value ?? '0') === '1') {
+        if (String(field('buildermode')?.value ?? '0') === '1') {
             schedule();
+        }
+    });
+    form.addEventListener('submit', () => {
+        const pictureField = field('answerpicturedata');
+        if (!pictureField || String(field('buildermode')?.value ?? '0') !== '1') {
+            return;
+        }
+        if (builder && builder.captureImage) {
+            try {
+                pictureField.value = builder.captureImage(960, 720);
+            } catch {
+                pictureField.value = '';
+            }
         }
     });
     document.addEventListener('keydown', (e) => {
