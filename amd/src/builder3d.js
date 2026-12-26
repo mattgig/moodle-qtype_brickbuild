@@ -30,10 +30,16 @@ const P = 8;
 const ROOTS = new WeakMap();
 
 const compare = (a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z)
-    || (a.type - b.type) || ((a.o ?? 0) - (b.o ?? 0));
+    || (a.type - b.type) || ((a.o ?? 0) - (b.o ?? 0))
+    || ((a.dx ?? 0) - (b.dx ?? 0)) || ((a.dy ?? 0) - (b.dy ?? 0)) || ((a.dz ?? 0) - (b.dz ?? 0))
+    || ((a.a ?? 0) - (b.a ?? 0));
 
+const MODEL_PART_PATTERN = new RegExp(
+    '^(\\d{1,3}):(\\d{1,3}),(\\d{1,3}),(\\d{1,3}),(\\d{1,2})'
+    + '(?:,(-?\\d{1,4}),(-?\\d{1,4}),(-?\\d{1,4})(?:,(\\d{1,4})(?:,(-?\\d{1,5}))?)?)?$'
+);
 const parseModel = (value) => (value || '').split(';')
-    .map((part) => part.trim().match(/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,2})$/))
+    .map((part) => part.trim().match(MODEL_PART_PATTERN))
     .filter((m) => m && Number(m[5]) < 24)
     .map((m) => ({
         type: Number(m[1]),
@@ -41,11 +47,29 @@ const parseModel = (value) => (value || '').split(';')
         y: Number(m[3]),
         z: Number(m[4]),
         o: Number(m[5]),
+        dx: Number(m[6] || 0),
+        dy: Number(m[7] || 0),
+        dz: Number(m[8] || 0),
+        g: Number(m[9] || 0),
+        a: ((Number(m[10] || 0) % 36000) + 36000) % 36000,
     }))
     .sort(compare);
 
 const formatModel = (bricks) => [...bricks].sort(compare)
-    .map((b) => `${b.type}:${b.x},${b.y},${b.z},${b.o ?? 0}`).join(';');
+    .map((b) => {
+        let text = `${b.type}:${b.x},${b.y},${b.z},${b.o ?? 0}`;
+        const a = ((Number(b.a) || 0) % 36000 + 36000) % 36000;
+        if (b.dx || b.dy || b.dz || b.g || a) {
+            text += `,${b.dx || 0},${b.dy || 0},${b.dz || 0}`;
+            if (b.g || a) {
+                text += `,${b.g || 0}`;
+                if (a) {
+                    text += `,${a}`;
+                }
+            }
+        }
+        return text;
+    }).join(';');
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
@@ -123,9 +147,39 @@ const rotateOrientation = (o, axis, dir) => {
     return orientationData.index.get(m.join(',')) ?? o;
 };
 
+const orientationOrderCache = new Map();
+const orientationOrder = (start) => {
+    if (orientationOrderCache.has(start)) {
+        return orientationOrderCache.get(start);
+    }
+    const dist = new Map([[start, 0]]);
+    const queue = [start];
+    while (queue.length) {
+        const o = queue.shift();
+        const d = dist.get(o);
+        for (const axis of ['X', 'Y', 'Z']) {
+            for (const dir of [-1, 1]) {
+                const next = rotateOrientation(o, axis, dir);
+                if (!dist.has(next)) {
+                    dist.set(next, d + 1);
+                    queue.push(next);
+                }
+            }
+        }
+    }
+    const order = [...dist.entries()].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    orientationOrderCache.set(start, order);
+    return order;
+};
+
+const unitVector = (v) => {
+    const len = Math.hypot(v[0], v[1], v[2]);
+    return len > 0.0001 ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 0];
+};
+
 const normaliseOrientation = (o, type) => {
     let v = ((Number(o) || 0) % 24 + 24) % 24;
-    if (v < 4) {
+    if (v < 4 && !(type && type.connectors && type.connectors.length)) {
         const period = Math.max(1, Number(type?.period) || 4);
         v %= period;
     }
@@ -160,16 +214,263 @@ const brickExtents = (brick, type) => {
     });
 };
 
+const isCenteredType = (type) => !!(type && type.connectors && type.connectors.length);
+
+const placementTransform = (brick, type) => {
+    const o = brick.o ?? 0;
+    let m = orientationMatrix(o);
+    const ext = brickExtents({...brick, o}, type);
+    const min = rotatedMin(type.width * S, type.depth * S, type.height * P, o);
+    const centered = isCenteredType(type);
+    const snap = (size) => (centered ? Math.floor(size / (2 * S)) * S : 0);
+    const x0 = brick.x * S - snap(ext[0]) + (brick.dx || 0);
+    const z0 = brick.z * S - snap(ext[2]) + (brick.dz || 0);
+    const y0 = brick.y * P + (brick.dy || 0);
+    let t = [x0 - min[0], y0 - min[1], z0 - min[2]];
+    const spin = ((Number(brick.a) || 0) % 36000 + 36000) % 36000;
+    if (spin) {
+        let pivot = [0, type.height * P / 2, 0];
+        for (const port of (type.connectors || [])) {
+            if (port.kind === 'gear') {
+                pivot = port.point;
+                break;
+            }
+        }
+        const rad = spin / 100 * Math.PI / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const rz = [c, -s, 0, s, c, 0, 0, 0, 1];
+        const nm = matrixMul(m, rz);
+        const mp = [
+            m[0] * pivot[0] + m[1] * pivot[1] + m[2] * pivot[2],
+            m[3] * pivot[0] + m[4] * pivot[1] + m[5] * pivot[2],
+            m[6] * pivot[0] + m[7] * pivot[1] + m[8] * pivot[2],
+        ];
+        const mnp = [
+            nm[0] * pivot[0] + nm[1] * pivot[1] + nm[2] * pivot[2],
+            nm[3] * pivot[0] + nm[4] * pivot[1] + nm[5] * pivot[2],
+            nm[6] * pivot[0] + nm[7] * pivot[1] + nm[8] * pivot[2],
+        ];
+        t = [t[0] + mp[0] - mnp[0], t[1] + mp[1] - mnp[1], t[2] + mp[2] - mnp[2]];
+        m = nm;
+    }
+    return {m, t, ext, centered};
+};
+
 const brickAabb = (brick, type) => {
-    const [w, h, d] = brickExtents(brick, type);
-    const x0 = brick.x * S;
-    const y0 = brick.y * P;
-    const z0 = brick.z * S;
-    return [x0, x0 + w, y0, y0 + h, z0, z0 + d];
+    const ext = brickExtents(brick, type);
+    const centered = isCenteredType(type);
+    const snap = (size) => (centered ? Math.floor(size / (2 * S)) * S : 0);
+    const x0 = brick.x * S - snap(ext[0]) + (brick.dx || 0);
+    const y0 = brick.y * P + (brick.dy || 0);
+    const z0 = brick.z * S - snap(ext[2]) + (brick.dz || 0);
+    return [x0, x0 + ext[0], y0, y0 + ext[1], z0, z0 + ext[2]];
 };
 
 const xzOverlap = (a, b) => a[0] < b[1] - 0.001 && b[0] < a[1] - 0.001
     && a[4] < b[5] - 0.001 && b[4] < a[5] - 0.001;
+
+const CONNECTOR_TOLERANCE = 6;
+const CONNECTOR_AXIAL_TOLERANCE = 12;
+const CONNECTOR_SNAP_RADIUS = 64;
+const CONNECTOR_SNAP_VERTICAL = 160;
+const GEAR_MESH_TOLERANCE = 3;
+const GEAR_AXIAL_TOLERANCE = 12;
+const GEAR_PHASE_TOLERANCE = 0.12;
+
+const connectorWorldPorts = (brick, type) => {
+    const ports = type.connectors || [];
+    if (!ports.length) {
+        return [];
+    }
+    const {m, t} = placementTransform(brick, type);
+    return ports.map((port) => ({
+        kind: port.kind,
+        role: port.role,
+        half: Number(port.half) || 0,
+        teeth: Number(port.teeth) || 0,
+        radius: Number(port.radius) || 0,
+        point: [
+            m[0] * port.point[0] + m[1] * port.point[1] + m[2] * port.point[2] + t[0],
+            m[3] * port.point[0] + m[4] * port.point[1] + m[5] * port.point[2] + t[1],
+            m[6] * port.point[0] + m[7] * port.point[1] + m[8] * port.point[2] + t[2],
+        ],
+        axis: [
+            m[0] * port.axis[0] + m[1] * port.axis[1] + m[2] * port.axis[2],
+            m[3] * port.axis[0] + m[4] * port.axis[1] + m[5] * port.axis[2],
+            m[6] * port.axis[0] + m[7] * port.axis[1] + m[8] * port.axis[2],
+        ],
+    }));
+};
+
+const connectorPortsMatch = (male, female) => {
+    if (male.kind !== female.kind || male.role === female.role) {
+        return false;
+    }
+    const alen = Math.hypot(male.axis[0], male.axis[1], male.axis[2]);
+    const flen = Math.hypot(female.axis[0], female.axis[1], female.axis[2]);
+    if (alen < 0.0001 || flen < 0.0001) {
+        return false;
+    }
+    const axis = male.axis.map((v) => v / alen);
+    const dot = Math.abs(
+        (axis[0] * female.axis[0] + axis[1] * female.axis[1] + axis[2] * female.axis[2]) / flen
+    );
+    if (dot < 0.98) {
+        return false;
+    }
+    const delta = [
+        female.point[0] - male.point[0],
+        female.point[1] - male.point[1],
+        female.point[2] - male.point[2],
+    ];
+    const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+    const perp = [
+        delta[0] - axis[0] * along,
+        delta[1] - axis[1] * along,
+        delta[2] - axis[2] * along,
+    ];
+    const dist = Math.hypot(perp[0], perp[1], perp[2]);
+    if (dist > CONNECTOR_TOLERANCE) {
+        return false;
+    }
+    if (male.half > 0) {
+        return Math.abs(along) <= male.half + CONNECTOR_TOLERANCE;
+    }
+    return Math.abs(along) <= CONNECTOR_AXIAL_TOLERANCE;
+};
+
+const connectorSupportsOverlap = (a, ta, b, tb) => {
+    const pa = connectorWorldPorts(a, ta);
+    const pb = connectorWorldPorts(b, tb);
+    if (!pa.length || !pb.length) {
+        return false;
+    }
+    for (const x of pa) {
+        if (x.kind === 'gear') {
+            continue;
+        }
+        for (const y of pb) {
+            if (y.kind === 'gear') {
+                continue;
+            }
+            if (x.role === 'male' && connectorPortsMatch(x, y)) {
+                return true;
+            }
+            if (y.role === 'male' && connectorPortsMatch(y, x)) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+const gearPhaseError = (m, delta, teeth, target) => {
+    const ux = [m[0], m[3], m[6]];
+    const uy = [m[1], m[4], m[7]];
+    const lx = delta[0] * ux[0] + delta[1] * ux[1] + delta[2] * ux[2];
+    const ly = delta[0] * uy[0] + delta[1] * uy[1] + delta[2] * uy[2];
+    const turns = Math.atan2(ly, lx) / (2 * Math.PI) * teeth;
+    const frac = turns - Math.floor(turns);
+    const err = Math.abs(frac - target);
+    return Math.min(err, 1 - err);
+};
+
+const gearsMesh = (a, ta, b, tb) => {
+    const pa = connectorWorldPorts(a, ta).filter((p) => p.kind === 'gear');
+    const pb = connectorWorldPorts(b, tb).filter((p) => p.kind === 'gear');
+    if (!pa.length || !pb.length) {
+        return false;
+    }
+    const ma = placementTransform(a, ta).m;
+    const mb = placementTransform(b, tb).m;
+    for (const x of pa) {
+        for (const y of pb) {
+            const alen = Math.hypot(x.axis[0], x.axis[1], x.axis[2]);
+            const blen = Math.hypot(y.axis[0], y.axis[1], y.axis[2]);
+            if (alen < 0.0001 || blen < 0.0001) {
+                continue;
+            }
+            const dot = Math.abs(
+                (x.axis[0] * y.axis[0] + x.axis[1] * y.axis[1] + x.axis[2] * y.axis[2]) / (alen * blen)
+            );
+            if (dot < 0.98) {
+                continue;
+            }
+            const axis = x.axis.map((v) => v / alen);
+            const delta = [
+                y.point[0] - x.point[0],
+                y.point[1] - x.point[1],
+                y.point[2] - x.point[2],
+            ];
+            const axial = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+            if (Math.abs(axial) > GEAR_AXIAL_TOLERANCE) {
+                continue;
+            }
+            const planar = delta.map((v, i) => v - axis[i] * axial);
+            const dist = Math.hypot(planar[0], planar[1], planar[2]);
+            const ideal = x.radius + y.radius;
+            if (Math.abs(dist - ideal) > GEAR_MESH_TOLERANCE) {
+                continue;
+            }
+            const erria = gearPhaseError(ma, delta, x.teeth, 0);
+            const errib = gearPhaseError(mb, delta.map((v) => -v), y.teeth, 0.5);
+            if (erria <= GEAR_PHASE_TOLERANCE && errib <= GEAR_PHASE_TOLERANCE) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+const coaxialClearance = (pa, pb) => {
+    for (const x of pa) {
+        for (const y of pb) {
+            const isTyre = (x.kind === 'tyre' && x.role === 'female')
+                || (y.kind === 'tyre' && y.role === 'female');
+            if (!isTyre) {
+                continue;
+            }
+            const alen = Math.hypot(x.axis[0], x.axis[1], x.axis[2]);
+            const blen = Math.hypot(y.axis[0], y.axis[1], y.axis[2]);
+            if (alen < 0.0001 || blen < 0.0001) {
+                continue;
+            }
+            const axis = x.axis.map((v) => v / alen);
+            const dot = Math.abs(
+                (axis[0] * y.axis[0] + axis[1] * y.axis[1] + axis[2] * y.axis[2]) / blen
+            );
+            if (dot < 0.98) {
+                continue;
+            }
+            const delta = [
+                y.point[0] - x.point[0],
+                y.point[1] - x.point[1],
+                y.point[2] - x.point[2],
+            ];
+            const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+            const perp = delta.map((v, i) => v - axis[i] * along);
+            const dist = Math.hypot(perp[0], perp[1], perp[2]);
+            const limit = Math.max(120, CONNECTOR_AXIAL_TOLERANCE, Math.max(x.half, y.half) + CONNECTOR_TOLERANCE);
+            if (dist <= CONNECTOR_TOLERANCE && Math.abs(along) <= limit) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+const connectorsOverlap = (a, ta, b, tb) => {
+    if (connectorSupportsOverlap(a, ta, b, tb)) {
+        return true;
+    }
+    const pa = connectorWorldPorts(a, ta);
+    const pb = connectorWorldPorts(b, tb);
+    if (coaxialClearance(pa, pb)) {
+        return true;
+    }
+    return gearsMesh(a, ta, b, tb);
+};
 
 const loadGeometry = async(type) => {
     if (type.geometry) {
@@ -207,12 +508,92 @@ const addLights = (scene) => {
     scene.add(fill);
 };
 
+let thumbState = null;
+
+/**
+ * Render a part geometry to a small transparent PNG data URL using WebGL.
+ *
+ * @param {Object} geometry part geometry array
+ * @param {string} hex colour hex
+ * @param {number} width
+ * @param {number} height
+ * @returns {string} PNG data URL, or empty string on failure
+ */
+export const renderThumbnail = (geometry, hex, width = 160, height = 120) => {
+    try {
+        if (!thumbState) {
+            const canvas = document.createElement('canvas');
+            const renderer = new THREE.WebGLRenderer({
+                canvas,
+                antialias: true,
+                alpha: true,
+                preserveDrawingBuffer: true,
+            });
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            const scene = new THREE.Scene();
+            scene.background = null;
+            addLights(scene);
+            const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
+            thumbState = {canvas, renderer, scene, camera, object: null};
+        }
+        const state = thumbState;
+        if (state.object) {
+            state.scene.remove(state.object);
+            state.object.traverse((o) => {
+                if (o.geometry) {
+                    o.geometry.dispose();
+                }
+                if (o.material) {
+                    o.material.dispose();
+                }
+            });
+            state.object = null;
+        }
+        const make = (array) => {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(array || [], 3));
+            if (array && array.length) {
+                g.computeVertexNormals();
+            }
+            return g;
+        };
+        const group = new THREE.Group();
+        group.add(
+            new THREE.Mesh(make(geometry.tris), material(hex)),
+            new THREE.LineSegments(make(geometry.lines), new THREE.LineBasicMaterial({color: 0x222222}))
+        );
+        const centre = new THREE.Vector3(0, (Number(geometry.h) || 1) * P / 2, 0);
+        const radius = Math.sqrt(
+            Math.pow((Number(geometry.w) || 1) * S / 2, 2)
+                + Math.pow((Number(geometry.h) || 1) * P / 2, 2)
+                + Math.pow((Number(geometry.d) || 1) * S / 2, 2)
+        ) * 1.08;
+        const half = Math.max(radius, 12);
+        const aspect = width / height;
+        state.camera.left = -half * aspect;
+        state.camera.right = half * aspect;
+        state.camera.top = half;
+        state.camera.bottom = -half;
+        state.camera.updateProjectionMatrix();
+        state.camera.position.set(1, 0.9, 1.3).normalize().multiplyScalar(600).add(centre);
+        state.camera.lookAt(centre);
+        state.scene.add(group);
+        state.object = group;
+        state.renderer.setSize(width, height, false);
+        state.renderer.render(state.scene, state.camera);
+        return state.canvas.toDataURL('image/png');
+    } catch {
+        return '';
+    }
+};
+
 class Builder3d {
     constructor(root, field, config, types, geometries) {
         this.root = root;
         this.field = field;
         this.config = config;
         this.readonly = !!config.readonly;
+        this.designmode = !!config.designmode;
         this.width = Number(config.platewidth) || 8;
         this.depth = Number(config.platedepth) || 8;
         this.maxheight = Number(config.maxheight) || 24;
@@ -223,8 +604,11 @@ class Builder3d {
         this.bricks = parseModel(field ? field.value : (config.model || ''));
         this.locked = new Set(config.locked || []);
         this.active = null;
-        this.selected = -1;
-        this.cur = {x: 0, y: 0, z: 0, o: 0, off: 0};
+        this.selection = new Set();
+        this.selectionShift = null;
+        this.orientationLocked = false;
+        this.pan = {x: 0, y: 0, z: 0};
+        this.cur = {x: 0, y: 0, z: 0, o: 0, dx: 0, dy: 0, dz: 0, g: 0, a: 0, off: 0};
         this.undoStack = [];
         this.redoStack = [];
         this.controlButtons = {};
@@ -262,6 +646,7 @@ class Builder3d {
         if (!this.readonly) {
             this.buildControls();
             this.buildTray();
+            this.setupAccessibility();
         }
         this.bindEvents();
         this.refresh();
@@ -376,13 +761,11 @@ class Builder3d {
         group.add(mesh);
         const lineMaterial = type.colour === '0' ? this.edgeLight : this.edgeDark;
         group.add(new THREE.LineSegments(geo.lines, lineMaterial));
-        const o = brick.o ?? 0;
-        const m = orientationMatrix(o);
-        const min = rotatedMin(type.width * S, type.depth * S, type.height * P, o);
+        const {m, t} = placementTransform(brick, type);
         group.position.set(
-            brick.x * S - min[0] - this.width * S / 2,
-            brick.y * P - min[1],
-            brick.z * S - min[2] - this.depth * S / 2
+            t[0] - this.width * S / 2,
+            t[1],
+            t[2] - this.depth * S / 2
         );
         const mat4 = new THREE.Matrix4().set(
             m[0], m[1], m[2], 0,
@@ -395,6 +778,163 @@ class Builder3d {
         return group;
     }
 
+    setupAccessibility() {
+        if (!this.root.id) {
+            this.root.id = 'brickbuild3d-' + Math.random().toString(36).slice(2, 9);
+        }
+        let keyhelp = document.getElementById(this.root.id + '-keyhelp');
+        if (!keyhelp) {
+            keyhelp = document.createElement('p');
+            keyhelp.id = this.root.id + '-keyhelp';
+            keyhelp.className = 'visually-hidden';
+            keyhelp.textContent = '3D building area. Choose a brick from the tray, move with the arrow keys, '
+                + 'lift with Page Up and Page Down, rotate with Q, R, W, S, A and D, and press Enter to place. '
+                + 'Tab to a brick in the model to select it, press Enter to pick it up, Delete to remove it, '
+                + 'M to pick up the selection, and [ or ] to slide along an axle. Escape cancels.';
+            this.root.append(keyhelp);
+        }
+        this.keyhelp = keyhelp;
+        if (this.stage) {
+            this.stage.tabIndex = 0;
+            if (!this.stage.getAttribute('role')) {
+                this.stage.setAttribute('role', 'application');
+            }
+            if (!this.stage.getAttribute('aria-label')) {
+                this.stage.setAttribute('aria-label', '3D building area');
+            }
+            this.stage.setAttribute('aria-describedby', keyhelp.id);
+            this.stage.addEventListener('focus', () => this.setActive(this), {signal: this.abort.signal});
+        }
+        this.a11y = document.createElement('div');
+        this.a11y.className = 'brickbuild3d-a11y visually-hidden';
+        this.a11y.setAttribute('role', 'group');
+        this.a11y.setAttribute('aria-label', 'Bricks in your model');
+        this.root.append(this.a11y);
+        this.a11y.addEventListener('focusin', (e) => {
+            const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
+            if (!btn) {
+                return;
+            }
+            const index = Number(btn.dataset.index);
+            if (!Number.isInteger(index) || index < 0) {
+                return;
+            }
+            if (!this.selection.has(index) || this.selection.size !== 1) {
+                this.setActive(this);
+                this.selectBrick(index, false);
+                this.refresh();
+            }
+        }, {signal: this.abort.signal});
+        this.a11y.addEventListener('click', (e) => {
+            const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
+            if (!btn) {
+                return;
+            }
+            const index = Number(btn.dataset.index);
+            if (Number.isInteger(index) && (!this.selection.has(index) || this.selection.size !== 1)) {
+                this.selectBrick(index, false);
+                this.refresh();
+            }
+        }, {signal: this.abort.signal});
+        this.a11y.addEventListener('keydown', (e) => {
+            const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
+            if (!btn) {
+                return;
+            }
+            const index = Number(btn.dataset.index);
+            const buttons = [...this.a11y.querySelectorAll('.brickbuild3d-a11y-brick')];
+            if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+                e.preventDefault();
+                e.stopPropagation();
+                let next = index;
+                if (e.key === 'Home') {
+                    next = 0;
+                } else if (e.key === 'End') {
+                    next = buttons.length - 1;
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    next = Math.max(0, index - 1);
+                } else {
+                    next = Math.min(buttons.length - 1, index + 1);
+                }
+                buttons[next]?.focus();
+                return;
+            }
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (this.active !== null) {
+                    this.place();
+                    return;
+                }
+                if (!this.selection.has(index)) {
+                    this.selectBrick(index, false);
+                    this.refresh();
+                }
+                if (this.startMoveSelected()) {
+                    this.stage?.focus({preventScroll: true});
+                }
+                return;
+            }
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!this.selection.has(index)) {
+                    this.selectBrick(index, false);
+                    this.refresh();
+                }
+                this.removeSelected();
+            }
+        }, {signal: this.abort.signal});
+    }
+
+    describeBrick(brick) {
+        const type = this.typeFor(brick.type);
+        const label = (type && (type.label || type.name)) || ('Brick type ' + ((Number(brick.type) || 0) + 1));
+        const col = (Number(brick.x) || 0) + 1;
+        const row = (Number(brick.z) || 0) + 1;
+        const height = (Number(brick.y) || 0) + 1;
+        let text = `${label}, column ${col}, row ${row}, height ${height}`;
+        if (Number(brick.o) || 0) {
+            text += ', rotated';
+        }
+        if (Number(brick.a) || 0) {
+            text += `, turned ${(Number(brick.a) / 100).toFixed(1)} degrees`;
+        }
+        return text;
+    }
+
+    updateAccessibleBricks() {
+        if (!this.a11y) {
+            return;
+        }
+        const active = document.activeElement;
+        const hadFocus = !!(active && active.classList?.contains('brickbuild3d-a11y-brick')
+            && this.a11y.contains(active));
+        const focusIndex = hadFocus ? Number(active.dataset.index) : -1;
+        const selected = this.selectionIndices();
+        const tabTarget = hadFocus && Number.isInteger(focusIndex) && focusIndex >= 0 && focusIndex < this.bricks.length
+            ? focusIndex : (selected.length ? selected[0] : 0);
+        this.a11y.replaceChildren();
+        this.bricks.forEach((brick, index) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'brickbuild3d-a11y-brick';
+            btn.dataset.index = String(index);
+            const desc = this.describeBrick(brick);
+            const isSelected = this.selection.has(index);
+            btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+            btn.setAttribute('aria-label', `${desc}. ${isSelected ? 'Selected. ' : ''}`
+                + 'Press Enter to pick up, Delete to remove.');
+            btn.textContent = desc;
+            btn.tabIndex = index === tabTarget ? 0 : -1;
+            this.a11y.append(btn);
+        });
+        if (hadFocus) {
+            const target = this.a11y.querySelector(`[data-index="${focusIndex}"]`) || this.a11y.firstElementChild;
+            target?.focus({preventScroll: true});
+        }
+    }
+
     buildControls() {
         let controls = this.root.querySelector('[data-region="controls"]');
         if (!controls) {
@@ -404,54 +944,174 @@ class Builder3d {
             this.root.insertBefore(controls, this.tray || null);
         }
         controls.replaceChildren();
-        const add = (key, label, title, fn, className = '') => {
+        controls.setAttribute('role', 'group');
+        controls.setAttribute('aria-label', 'Builder controls');
+        const add = (parent, key, label, title, fn, className = '', shortcut = '') => {
             const b = document.createElement('button');
             b.type = 'button';
             b.className = ('brickbuild3d-ctrl ' + className).trim();
-            b.textContent = label;
             b.title = title;
             b.setAttribute('aria-label', title);
+            const span = document.createElement('span');
+            span.textContent = label;
+            b.append(span);
+            if (shortcut) {
+                const kbd = document.createElement('kbd');
+                kbd.textContent = shortcut;
+                b.append(kbd);
+            }
             b.addEventListener('click', (e) => {
                 e.preventDefault();
                 this.setActive(this);
                 fn();
             }, {signal: this.abort.signal});
-            controls.append(b);
+            parent.append(b);
             this.controlButtons[key] = b;
+            return b;
         };
-        add('place', 'Place', 'Place the brick in your hand (Enter)', () => this.place(), 'primary');
-        add('rotatel', '\u27F2', 'Rotate around Y axis left (Q)', () => this.rotate('Y', -1));
-        add('rotater', '\u27F3', 'Rotate around Y axis right (R)', () => this.rotate('Y', 1));
-        add('pitchl', 'X \u27F2', 'Tilt around X axis back (W)', () => this.rotate('X', -1));
-        add('pitchr', 'X \u27F3', 'Tilt around X axis forward (S)', () => this.rotate('X', 1));
-        add('rolll', 'Z \u27F2', 'Roll around Z axis left (A)', () => this.rotate('Z', -1));
-        add('rollr', 'Z \u27F3', 'Roll around Z axis right (D)', () => this.rotate('Z', 1));
-        add('lift', '\u25B2', 'Lift one plate (Page Up)', () => this.lift(1));
-        add('lower', '\u25BC', 'Lower one plate (Page Down)', () => this.lift(-1));
-        add('move', 'Move', 'Move the selected brick (M)', () => this.startMoveSelected());
-        add('delete', 'Delete', 'Delete the selected brick (Delete)', () => this.removeSelected());
-        add('undo', 'Undo', 'Undo (Ctrl+Z)', () => this.undo());
-        add('redo', 'Redo', 'Redo (Ctrl+Y)', () => this.redo());
-        add('clear', 'Clear', 'Remove all bricks', () => this.clearAll());
+        const menu = (title) => {
+            const details = document.createElement('details');
+            details.className = 'brickbuild3d-menu';
+            const summary = document.createElement('summary');
+            summary.textContent = title;
+            details.append(summary);
+            const pop = document.createElement('div');
+            pop.className = 'brickbuild3d-menu-pop';
+            details.append(pop);
+            details.addEventListener('toggle', () => {
+                if (details.open) {
+                    controls.querySelectorAll('details[open]').forEach((other) => {
+                        if (other !== details) {
+                            other.open = false;
+                        }
+                    });
+                }
+            }, {signal: this.abort.signal});
+            controls.append(details);
+            return pop;
+        };
+
+        add(controls, 'place', 'Place', 'Place the brick in your hand (Enter)', () => this.place(), 'primary', 'Enter');
+        add(
+            controls, 'snap', 'Snap', 'Snap the two selected parts together (J). The mounted/first part stays fixed.',
+            () => this.snapSelected(), '', 'J'
+        );
+        if (this.designmode) {
+            const gravityLabel = document.createElement('label');
+            gravityLabel.className = 'brickbuild3d-toggle';
+            gravityLabel.title = 'Whether bricks must rest on the baseplate or on bricks below them.';
+            const gravityBox = document.createElement('input');
+            gravityBox.type = 'checkbox';
+            gravityBox.checked = !!this.config.gravity;
+            gravityBox.setAttribute('aria-label', 'Gravity');
+            gravityLabel.append(gravityBox, document.createTextNode('Gravity'));
+            controls.append(gravityLabel);
+            this.gravityBox = gravityBox;
+            gravityBox.addEventListener('change', () => {
+                this.config.gravity = gravityBox.checked;
+                const ownerForm = this.root.closest('form');
+                const formBox = ownerForm?.querySelector('input[type="checkbox"][name="gravity"]');
+                if (formBox && formBox.checked !== gravityBox.checked) {
+                    formBox.checked = gravityBox.checked;
+                    formBox.dispatchEvent(new Event('change', {bubbles: true}));
+                }
+                this.refresh();
+            }, {signal: this.abort.signal});
+        }
+
+        const movePop = menu('Move');
+        add(movePop, 'shiftleft', '\u2190 Left', 'Move left (Left Arrow)', () => this.nudge(-1, 0), '', '\u2190');
+        add(movePop, 'shiftright', 'Right \u2192', 'Move right (Right Arrow)', () => this.nudge(1, 0), '', '\u2192');
+        add(movePop, 'shiftback', '\u2191 Back', 'Move away (Up Arrow)', () => this.nudge(0, -1), '', '\u2191');
+        add(movePop, 'shiftfront', 'Forward \u2193', 'Move towards viewer (Down Arrow)', () => this.nudge(0, 1), '', '\u2193');
+        add(movePop, 'lift', '\u25B2 Up', 'Move up one plate (Page Up)', () => this.lift(1), '', 'PgUp');
+        add(movePop, 'lower', '\u25BC Down', 'Move down one plate (Page Down)', () => this.lift(-1), '', 'PgDn');
+        add(
+            movePop, 'slidein', 'Slide \u2212', 'Slide along the axle or hole axis ( [ )',
+            () => this.slideSelected(-1), '', '['
+        );
+        add(
+            movePop, 'slideout', 'Slide +', 'Slide along the axle or hole axis ( ] )',
+            () => this.slideSelected(1), '', ']'
+        );
+        const moveSep = document.createElement('div');
+        moveSep.className = 'brickbuild3d-menu-sep';
+        movePop.append(moveSep);
+        add(
+            movePop, 'move', 'Pick up selected', 'Pick up the selected brick to place it (M)',
+            () => this.startMoveSelected(), '', 'M'
+        );
+
+        const rotPop = menu('Rotate');
+        add(rotPop, 'rotatel', 'Y \u27F2', 'Rotate around Y axis left (Q)', () => this.rotate('Y', -1), '', 'Q');
+        add(rotPop, 'rotater', 'Y \u27F3', 'Rotate around Y axis right (R)', () => this.rotate('Y', 1), '', 'R');
+        add(rotPop, 'pitchl', 'X \u27F2', 'Tilt around X axis back (W)', () => this.rotate('X', -1), '', 'W');
+        add(rotPop, 'pitchr', 'X \u27F3', 'Tilt around X axis forward (S)', () => this.rotate('X', 1), '', 'S');
+        add(rotPop, 'rolll', 'Z \u27F2', 'Roll around Z axis left (A)', () => this.rotate('Z', -1), '', 'A');
+        add(rotPop, 'rollr', 'Z \u27F3', 'Roll around Z axis right (D)', () => this.rotate('Z', 1), '', 'D');
+
+        const editPop = menu('Edit');
+        add(editPop, 'delete', 'Delete selected', 'Delete the selected brick(s) (Delete)', () => this.removeSelected(), '', 'Del');
+        add(editPop, 'group', 'Group', 'Group selected bricks (G)', () => this.groupSelected(), '', 'G');
+        add(editPop, 'ungroup', 'Ungroup', 'Ungroup selected bricks (U)', () => this.ungroupSelected(), '', 'U');
+        const editSep = document.createElement('div');
+        editSep.className = 'brickbuild3d-menu-sep';
+        editPop.append(editSep);
+        add(editPop, 'clear', 'Clear all', 'Remove all bricks', () => this.clearAll());
+
+        add(controls, 'undo', 'Undo', 'Undo (Ctrl+Z)', () => this.undo(), '', 'Ctrl+Z');
+        add(controls, 'redo', 'Redo', 'Redo (Ctrl+Y)', () => this.redo(), '', 'Ctrl+Y');
+
+        window.addEventListener('pointerdown', (e) => {
+            if (!controls.contains(e.target)) {
+                controls.querySelectorAll('details[open]').forEach((d) => {
+                    d.open = false;
+                });
+            }
+        }, {signal: this.abort.signal});
     }
 
     updateControls() {
         const b = this.controlButtons;
-        const canEdit = this.active !== null || this.selected >= 0;
-        const canSelected = this.selected >= 0 && this.selected < this.bricks.length;
+        const selected = this.selectionIndices();
+        const canRotate = this.active !== null || selected.length === 1;
+        const canTranslate = this.active !== null || selected.length >= 1;
+        const canSelected = selected.length >= 1;
         if (b.place) {
             b.place.disabled = this.active === null;
         }
-        ['rotatel', 'rotater', 'pitchl', 'pitchr', 'rolll', 'rollr', 'lift', 'lower'].forEach((k) => {
+        ['rotatel', 'rotater', 'pitchl', 'pitchr', 'rolll', 'rollr'].forEach((k) => {
             if (b[k]) {
-                b[k].disabled = !canEdit;
+                b[k].disabled = !canRotate;
+            }
+        });
+        ['lift', 'lower', 'shiftleft', 'shiftright', 'shiftback', 'shiftfront'].forEach((k) => {
+            if (b[k]) {
+                b[k].disabled = !canTranslate;
+            }
+        });
+        ['slidein', 'slideout'].forEach((k) => {
+            if (b[k]) {
+                b[k].disabled = !canSelected;
             }
         });
         if (b.move) {
-            b.move.disabled = !canSelected;
+            b.move.disabled = selected.length !== 1;
+        }
+        if (b.snap) {
+            b.snap.disabled = selected.length !== 2;
+        }
+        if (this.gravityBox) {
+            this.gravityBox.checked = !!this.config.gravity;
         }
         if (b.delete) {
             b.delete.disabled = !canSelected;
+        }
+        if (b.group) {
+            b.group.disabled = selected.length < 1;
+        }
+        if (b.ungroup) {
+            b.ungroup.disabled = !canSelected;
         }
         if (b.undo) {
             b.undo.disabled = !this.undoStack.length;
@@ -469,6 +1129,8 @@ class Builder3d {
             return;
         }
         this.tray.replaceChildren();
+        this.tray.setAttribute('role', 'group');
+        this.tray.setAttribute('aria-label', 'Bricks tray');
         const sorted = [...this.types.values()].sort((a, b) => a.typeno - b.typeno);
         sorted.forEach((type) => {
             const button = document.createElement('button');
@@ -477,15 +1139,26 @@ class Builder3d {
             button.dataset.typeno = String(type.typeno);
             button.title = type.label;
             button.setAttribute('aria-label', type.label);
-            const swatch = document.createElement('span');
-            swatch.className = 'brickbuild3d-swatch';
-            swatch.style.background = type.colorhex;
+            const image = renderThumbnail(type.geometry, type.colorhex, 96, 72);
+            if (typeof image === 'string' && image.startsWith('data:image/')) {
+                const thumb = document.createElement('img');
+                thumb.className = 'brickbuild3d-tray-thumb';
+                thumb.src = image;
+                thumb.alt = '';
+                button.append(thumb);
+            } else {
+                const swatch = document.createElement('span');
+                swatch.className = 'brickbuild3d-swatch';
+                swatch.style.background = type.colorhex;
+                button.append(swatch);
+            }
             const label = document.createElement('span');
             label.className = 'brickbuild3d-tray-label';
             label.textContent = type.label;
             const count = document.createElement('span');
             count.className = 'brickbuild3d-tray-count';
-            button.append(swatch, label, count);
+            count.setAttribute('aria-hidden', 'true');
+            button.append(label, count);
             button.addEventListener('click', () => {
                 this.choose(Number(type.typeno));
             }, {signal: this.abort.signal});
@@ -544,11 +1217,27 @@ class Builder3d {
         Builder3d.current = builder;
     }
 
+    enterAction() {
+        if (this.active !== null) {
+            this.place();
+            return;
+        }
+        if (this.selectionIndices().length === 1) {
+            if (this.startMoveSelected()) {
+                this.stage?.focus({preventScroll: true});
+            }
+        }
+    }
+
     onKeyDown(e) {
         if (this.readonly || Builder3d.current !== this || !this.root.isConnected) {
             return;
         }
         if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+            return;
+        }
+        if ((e.key === 'Enter' || e.key === ' ')
+                && e.target?.closest?.('button, a, summary, input, textarea, select')) {
             return;
         }
         const k = e.key.toLowerCase();
@@ -562,10 +1251,12 @@ class Builder3d {
             a: () => this.rotate('Z', -1),
             d: () => this.rotate('Z', 1),
             escape: () => this.cancel(),
-            delete: () => this.removeSelected(),
-            backspace: () => this.removeSelected(),
-            enter: () => this.place(),
-            ' ': () => this.place(),
+            delete: () => (this.active !== null ? this.deleteActive() : this.removeSelected()),
+            backspace: () => (this.active !== null ? this.deleteActive() : this.removeSelected()),
+            enter: () => this.enterAction(),
+            ' ': () => this.enterAction(),
+            '[': () => this.slideSelected(-1),
+            ']': () => this.slideSelected(1),
             pageup: () => this.lift(1),
             pagedown: () => this.lift(-1),
             arrowleft: () => this.nudge(-step, 0),
@@ -588,6 +1279,21 @@ class Builder3d {
             this.startMoveSelected();
             return;
         }
+        if (k === 'g') {
+            e.preventDefault();
+            this.groupSelected();
+            return;
+        }
+        if (k === 'u') {
+            e.preventDefault();
+            this.ungroupSelected();
+            return;
+        }
+        if (k === 'j') {
+            e.preventDefault();
+            this.snapSelected();
+            return;
+        }
         if (actions[k]) {
             e.preventDefault();
             actions[k]();
@@ -599,15 +1305,17 @@ class Builder3d {
             return;
         }
         this.fit();
-        const cx = 0;
-        const cy = Math.min(this.maxheight * P * 0.3, 40);
-        const cz = 0;
+        const target = new THREE.Vector3(
+            this.pan.x,
+            this.pan.y + Math.min(this.maxheight * P * 0.3, 40),
+            this.pan.z
+        );
         this.camera.position.set(
             Math.sin(this.phi) * Math.sin(this.theta),
             Math.cos(this.phi),
             Math.sin(this.phi) * Math.cos(this.theta)
-        ).multiplyScalar(this.dist).add(new THREE.Vector3(cx, cy, cz));
-        this.camera.lookAt(cx, cy, cz);
+        ).multiplyScalar(this.dist).add(target);
+        this.camera.lookAt(target);
         if (this.view.clientWidth && this.view.clientHeight) {
             this.renderer.render(this.scene, this.camera);
         }
@@ -620,7 +1328,8 @@ class Builder3d {
         if (!w || !h) {
             return;
         }
-        if (this.view.width !== w || this.view.height !== h) {
+        const ratio = this.renderer.getPixelRatio();
+        if (this.view.width !== Math.floor(w * ratio) || this.view.height !== Math.floor(h * ratio)) {
             this.renderer.setSize(w, h, false);
             this.camera.aspect = w / h;
             this.camera.updateProjectionMatrix();
@@ -629,6 +1338,544 @@ class Builder3d {
 
     zoom(factor) {
         this.dist = clamp(this.dist * factor, 80, 2500);
+    }
+
+    panBy(dx, dy) {
+        const height = Math.max(1, this.view.clientHeight);
+        const scale = 2 * this.dist * Math.tan((this.camera.fov * Math.PI / 180) / 2) / height;
+        this.camera.updateMatrixWorld();
+        const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+        this.pan.x += (-dx * right.x + dy * up.x) * scale;
+        this.pan.y += (-dx * right.y + dy * up.y) * scale;
+        this.pan.z += (-dx * right.z + dy * up.z) * scale;
+    }
+
+    connectorsAllow(a, b) {
+        const ta = this.typeFor(a.type);
+        const tb = this.typeFor(b.type);
+        if (!ta || !tb) {
+            return false;
+        }
+        return connectorsOverlap(a, ta, b, tb);
+    }
+
+    connectorsSupportAllow(a, b) {
+        const ta = this.typeFor(a.type);
+        const tb = this.typeFor(b.type);
+        if (!ta || !tb) {
+            return false;
+        }
+        return connectorSupportsOverlap(a, ta, b, tb);
+    }
+
+    connectedComponent(startIndex) {
+        const found = new Set([startIndex]);
+        const queue = [startIndex];
+        while (queue.length) {
+            const i = queue.shift();
+            const brick = this.bricks[i];
+            if (!brick) {
+                continue;
+            }
+            this.bricks.forEach((other, j) => {
+                if (!found.has(j) && this.connectorsSupportAllow(brick, other)) {
+                    found.add(j);
+                    queue.push(j);
+                }
+            });
+        }
+        return [...found].sort((a, b) => a - b);
+    }
+
+    snapCandidatesFor(fromBrick, fromType, toBrick, toType, o) {
+        const base = {...fromBrick, o};
+        const fromPorts = connectorWorldPorts(base, fromType);
+        const toPorts = connectorWorldPorts(toBrick, toType);
+        const candidates = [];
+        for (const fp of fromPorts) {
+            if (fp.kind === 'gear') {
+                continue;
+            }
+            for (const tp of toPorts) {
+                if (tp.kind === 'gear' || fp.kind !== tp.kind || fp.role === tp.role) {
+                    continue;
+                }
+                if (fp.role !== 'male' && tp.role !== 'male') {
+                    continue;
+                }
+                const ma = unitVector(fp.axis);
+                const mb = unitVector(tp.axis);
+                if (Math.abs(ma[0] * mb[0] + ma[1] * mb[1] + ma[2] * mb[2]) < 0.98) {
+                    continue;
+                }
+                const delta = [
+                    tp.point[0] - fp.point[0],
+                    tp.point[1] - fp.point[1],
+                    tp.point[2] - fp.point[2],
+                ];
+                const malePort = fp.role === 'male' ? fp : tp;
+                let shift = delta;
+                if (malePort.half > 0) {
+                    const axis = malePort.role === 'male' && fp.role === 'male'
+                        ? unitVector(fp.axis)
+                        : unitVector(tp.axis);
+                    const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+                    shift = [
+                        delta[0] - axis[0] * along,
+                        delta[1] - axis[1] * along,
+                        delta[2] - axis[2] * along,
+                    ];
+                }
+                candidates.push({
+                    ...base,
+                    dx: (base.dx || 0) + Math.round(shift[0]),
+                    dy: (base.dy || 0) + Math.round(shift[1]),
+                    dz: (base.dz || 0) + Math.round(shift[2]),
+                });
+            }
+        }
+        const fg = fromPorts.find((p) => p.kind === 'gear');
+        const tg = toPorts.find((p) => p.kind === 'gear');
+        if (fg && tg) {
+            const ma = unitVector(fg.axis);
+            const mb = unitVector(tg.axis);
+            if (Math.abs(ma[0] * mb[0] + ma[1] * mb[1] + ma[2] * mb[2]) >= 0.98) {
+                const axis = mb;
+                const delta = [
+                    fg.point[0] - tg.point[0],
+                    fg.point[1] - tg.point[1],
+                    fg.point[2] - tg.point[2],
+                ];
+                const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+                const planar = delta.map((v, i) => v - axis[i] * along);
+                const dist = Math.hypot(planar[0], planar[1], planar[2]);
+                let dir = dist > 0.001 ? planar.map((v) => v / dist) : [1, 0, 0];
+                const ad = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+                dir = dir.map((v, i) => v - axis[i] * ad);
+                const dl = Math.hypot(dir[0], dir[1], dir[2]);
+                dir = dl > 0.0001 ? dir.map((v) => v / dl) : [1, 0, 0];
+                const tm = placementTransform(toBrick, toType).m;
+                const uB = [tm[0], tm[3], tm[6]];
+                const vB = [tm[1], tm[4], tm[7]];
+                const lx = dir[0] * uB[0] + dir[1] * uB[1] + dir[2] * uB[2];
+                const ly = dir[0] * vB[0] + dir[1] * vB[1] + dir[2] * vB[2];
+                const turns = Math.atan2(ly, lx) / (2 * Math.PI) * tg.teeth;
+                const kb = Math.round(turns - 0.5);
+                const theta = (kb + 0.5) * 2 * Math.PI / tg.teeth;
+                const gap = [
+                    Math.cos(theta) * uB[0] + Math.sin(theta) * vB[0],
+                    Math.cos(theta) * uB[1] + Math.sin(theta) * vB[1],
+                    Math.cos(theta) * uB[2] + Math.sin(theta) * vB[2],
+                ];
+                const ideal = fg.radius + tg.radius;
+                const desired = [
+                    tg.point[0] + gap[0] * ideal,
+                    tg.point[1] + gap[1] * ideal,
+                    tg.point[2] + gap[2] * ideal,
+                ];
+                const shift = desired.map((v, i) => v - fg.point[i]);
+                const mO = orientationMatrix(o);
+                const uA = [mO[0], mO[3], mO[6]];
+                const vA = [mO[1], mO[4], mO[7]];
+                const contact = [-gap[0], -gap[1], -gap[2]];
+                const phi = Math.atan2(
+                    contact[0] * vA[0] + contact[1] * vA[1] + contact[2] * vA[2],
+                    contact[0] * uA[0] + contact[1] * uA[1] + contact[2] * uA[2]
+                );
+                const pitch = 2 * Math.PI / fg.teeth;
+                const curRad = (Number(base.a) || 0) / 100 * Math.PI / 180;
+                const ka = Math.round((phi - curRad) / pitch);
+                let aRad = phi - ka * pitch;
+                aRad = ((aRad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+                let a = Math.round(aRad * 180 / Math.PI * 100) % 36000;
+                if (a < 0) {
+                    a += 36000;
+                }
+                candidates.push({
+                    ...base,
+                    dx: (base.dx || 0) + Math.round(shift[0]),
+                    dy: (base.dy || 0) + Math.round(shift[1]),
+                    dz: (base.dz || 0) + Math.round(shift[2]),
+                    a,
+                });
+            }
+        }
+        return candidates;
+    }
+
+    snapSelected() {
+        const order = [...this.selection].filter((i) => i >= 0 && i < this.bricks.length);
+        if (order.length !== 2) {
+            this.announce('Select exactly two parts to snap.');
+            return false;
+        }
+        const countConnections = (index) => this.bricks.reduce((count, brick, j) => (
+            j !== index && this.connectorsSupportAllow(this.bricks[index], brick) ? count + 1 : count
+        ), 0);
+        let fixedIndex = order[0];
+        let moveIndex = order[1];
+        if (countConnections(moveIndex) > countConnections(fixedIndex)) {
+            [fixedIndex, moveIndex] = [moveIndex, fixedIndex];
+        }
+        const fixed = this.bricks[fixedIndex];
+        const moving = this.bricks[moveIndex];
+        if (this.isLocked(moving)) {
+            this.announce('That brick is locked because it is right.');
+            return false;
+        }
+        const fixedType = this.typeFor(fixed.type);
+        const movingType = this.typeFor(moving.type);
+        if (!fixedType || !movingType) {
+            return false;
+        }
+        const orderData = orientationOrder(moving.o ?? 0);
+        const others = this.bricks.filter((_, i) => i !== moveIndex);
+        let best = null;
+        let hadCandidate = false;
+        for (const [o, dist] of orderData) {
+            for (const candidate of this.snapCandidatesFor(moving, movingType, fixed, fixedType, o)) {
+                hadCandidate = true;
+                if (this.collides(candidate, others)) {
+                    continue;
+                }
+                if (dist > 2) {
+                    continue;
+                }
+                const list = this.bricks.map((b, i) => (i === moveIndex ? candidate : b));
+                if (!this.allSupported(list)) {
+                    continue;
+                }
+                const shift = Math.hypot(
+                    (candidate.dx || 0) - (moving.dx || 0),
+                    (candidate.dy || 0) - (moving.dy || 0),
+                    (candidate.dz || 0) - (moving.dz || 0)
+                );
+                const score = dist * 500 + shift + ((candidate.a || 0) !== (moving.a || 0) ? 20 : 0);
+                if (!best || score < best.score) {
+                    best = {score, candidate};
+                }
+            }
+            if (best && best.score < 500) {
+                break;
+            }
+        }
+        if (!best) {
+            if (hadCandidate) {
+                this.announce('Cannot snap there: the parts would collide or be unsupported.');
+            } else {
+                this.announce('These parts have no matching connector.');
+            }
+            return false;
+        }
+        this.pushUndo();
+        this.bricks[moveIndex] = best.candidate;
+        this.selectionShift = null;
+        this.refresh();
+        this.announce(`Snapped ${this.describeBrick(best.candidate)} to ${this.describeBrick(fixed)}.`);
+        return true;
+    }
+
+    slideAxis(indices) {
+        const selected = new Set(indices);
+        for (const i of indices) {
+            const brick = this.bricks[i];
+            const type = this.typeFor(brick.type);
+            if (!type) {
+                continue;
+            }
+            const ports = connectorWorldPorts(brick, type).filter((p) => p.kind === 'axle');
+            if (!ports.length) {
+                continue;
+            }
+            for (let j = 0; j < this.bricks.length; j++) {
+                if (selected.has(j)) {
+                    continue;
+                }
+                const other = this.bricks[j];
+                const ot = this.typeFor(other.type);
+                if (!ot) {
+                    continue;
+                }
+                const oports = connectorWorldPorts(other, ot).filter((p) => p.kind === 'axle');
+                for (const a of ports) {
+                    for (const b of oports) {
+                        if (a.role === b.role) {
+                            continue;
+                        }
+                        const ma = unitVector(a.axis);
+                        const mb = unitVector(b.axis);
+                        if (Math.abs(ma[0] * mb[0] + ma[1] * mb[1] + ma[2] * mb[2]) < 0.98) {
+                            continue;
+                        }
+                        const male = a.role === 'male' ? a : b;
+                        const female = a.role === 'male' ? b : a;
+                        if (male.half <= 0 || !connectorPortsMatch(male, female)) {
+                            continue;
+                        }
+                        return unitVector(male.axis);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    slideSelected(direction) {
+        if (this.active !== null) {
+            this.announce('Place or cancel the brick in your hand first.');
+            return false;
+        }
+        const indices = this.selectionIndices();
+        if (!indices.length) {
+            this.announce('Select a part mounted on an axle to slide it.');
+            return false;
+        }
+        if (indices.some((i) => this.isLocked(this.bricks[i]))) {
+            this.announce('That brick is locked because it is right.');
+            return false;
+        }
+        const axis = this.slideAxis(indices);
+        if (!axis) {
+            this.announce('The selected part is not mounted on a slidable axle.');
+            return false;
+        }
+        const step = direction * 2;
+        const moving = new Set(indices);
+        const candidate = this.bricks.map((b, i) => (moving.has(i)
+            ? {
+                ...b,
+                dx: (b.dx || 0) + Math.round(axis[0] * step),
+                dy: (b.dy || 0) + Math.round(axis[1] * step),
+                dz: (b.dz || 0) + Math.round(axis[2] * step),
+            }
+            : b));
+        for (const i of indices) {
+            const others = candidate.filter((_, j) => j !== i);
+            if (this.collides(candidate[i], others)) {
+                this.announce('Cannot slide there.');
+                return false;
+            }
+        }
+        if (!this.allSupported(candidate)) {
+            this.announce('Cannot slide there: the part would be unsupported.');
+            return false;
+        }
+        this.pushUndo();
+        this.bricks = candidate;
+        this.selectionShift = null;
+        this.refresh();
+        this.announce(`Slid ${this.describeBrick(candidate[indices[0]])}.`);
+        return true;
+    }
+
+    connectorSnapShifts(brick, type) {
+        const pa = connectorWorldPorts(brick, type);
+        if (!pa.length) {
+            return [];
+        }
+        const shifts = new Map();
+        this.bricks.forEach((other) => {
+            const ot = this.typeFor(other.type);
+            if (!ot || !isCenteredType(ot)) {
+                return;
+            }
+            const pb = connectorWorldPorts(other, ot);
+            pa.forEach((a) => {
+                pb.forEach((b) => {
+                    if (a.kind !== b.kind || a.role === b.role) {
+                        return;
+                    }
+                    const ma = unitVector(a.axis);
+                    const mb = unitVector(b.axis);
+                    if (Math.abs(ma[0] * mb[0] + ma[1] * mb[1] + ma[2] * mb[2]) < 0.98) {
+                        return;
+                    }
+                    const axis = a.role === 'male' ? ma : mb;
+                    const male = a.role === 'male' ? a : b;
+                    const female = a.role === 'male' ? b : a;
+                    const delta = a.role === 'male'
+                        ? [
+                            female.point[0] - male.point[0],
+                            female.point[1] - male.point[1],
+                            female.point[2] - male.point[2],
+                        ]
+                        : [
+                            male.point[0] - female.point[0],
+                            male.point[1] - female.point[1],
+                            male.point[2] - female.point[2],
+                        ];
+                    let shift;
+                    if (male.half > 0) {
+                        const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+                        if (Math.abs(along) > male.half + CONNECTOR_TOLERANCE) {
+                            return;
+                        }
+                        shift = [
+                            delta[0] - axis[0] * along,
+                            delta[1] - axis[1] * along,
+                            delta[2] - axis[2] * along,
+                        ];
+                    } else {
+                        shift = delta;
+                    }
+                    const snap = {
+                        dx: Math.round(shift[0]),
+                        dy: Math.round(shift[1]),
+                        dz: Math.round(shift[2]),
+                    };
+                    if (Math.hypot(snap.dx, snap.dz) <= CONNECTOR_SNAP_RADIUS
+                            && Math.abs(snap.dy) <= CONNECTOR_SNAP_VERTICAL) {
+                        shifts.set(`${snap.dx},${snap.dy},${snap.dz}`, snap);
+                    }
+                });
+            });
+        });
+        return [...shifts.values()];
+    }
+
+    gearSnapShifts(brick, type) {
+        const activePort = connectorWorldPorts(brick, type).find((p) => p.kind === 'gear');
+        if (!activePort) {
+            return [];
+        }
+        const shifts = new Map();
+        const mO = orientationMatrix(brick.o ?? 0);
+        const uA = [mO[0], mO[3], mO[6]];
+        const vA = [mO[1], mO[4], mO[7]];
+        this.bricks.forEach((other) => {
+            const ot = this.typeFor(other.type);
+            const otherPort = connectorWorldPorts(other, ot).find((p) => p.kind === 'gear');
+            if (!otherPort) {
+                return;
+            }
+            const ma = unitVector(activePort.axis);
+            const mb = unitVector(otherPort.axis);
+            if (Math.abs(ma[0] * mb[0] + ma[1] * mb[1] + ma[2] * mb[2]) < 0.98) {
+                return;
+            }
+            const axis = mb;
+            const delta = [
+                activePort.point[0] - otherPort.point[0],
+                activePort.point[1] - otherPort.point[1],
+                activePort.point[2] - otherPort.point[2],
+            ];
+            const along = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2];
+            const planar = delta.map((v, i) => v - axis[i] * along);
+            const dist = Math.hypot(planar[0], planar[1], planar[2]);
+            const ideal = activePort.radius + otherPort.radius;
+            if (dist > ideal + 180) {
+                return;
+            }
+            let dir = dist > 0.001 ? planar.map((v) => v / dist) : [1, 0, 0];
+            const ad = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2];
+            dir = dir.map((v, i) => v - axis[i] * ad);
+            const dl = Math.hypot(dir[0], dir[1], dir[2]);
+            if (dl < 0.0001) {
+                dir = [1, 0, 0];
+            } else {
+                dir = dir.map((v) => v / dl);
+            }
+            const pm = placementTransform(other, ot).m;
+            const uB = [pm[0], pm[3], pm[6]];
+            const vB = [pm[1], pm[4], pm[7]];
+            const lx = dir[0] * uB[0] + dir[1] * uB[1] + dir[2] * uB[2];
+            const ly = dir[0] * vB[0] + dir[1] * vB[1] + dir[2] * vB[2];
+            const turns = Math.atan2(ly, lx) / (2 * Math.PI) * otherPort.teeth;
+            const kb = Math.round(turns - 0.5);
+            const theta = (kb + 0.5) * 2 * Math.PI / otherPort.teeth;
+            const gap = [
+                Math.cos(theta) * uB[0] + Math.sin(theta) * vB[0],
+                Math.cos(theta) * uB[1] + Math.sin(theta) * vB[1],
+                Math.cos(theta) * uB[2] + Math.sin(theta) * vB[2],
+            ];
+            const desired = [
+                otherPort.point[0] + gap[0] * ideal,
+                otherPort.point[1] + gap[1] * ideal,
+                otherPort.point[2] + gap[2] * ideal,
+            ];
+            const shift = [
+                desired[0] - activePort.point[0],
+                desired[1] - activePort.point[1],
+                desired[2] - activePort.point[2],
+            ];
+            const contact = [-gap[0], -gap[1], -gap[2]];
+            const phi = Math.atan2(
+                contact[0] * vA[0] + contact[1] * vA[1] + contact[2] * vA[2],
+                contact[0] * uA[0] + contact[1] * uA[1] + contact[2] * uA[2]
+            );
+            const pitchA = 2 * Math.PI / activePort.teeth;
+            const curRad = (Number(brick.a) || 0) / 100 * Math.PI / 180;
+            const ka = Math.round((phi - curRad) / pitchA);
+            let aRad = phi - ka * pitchA;
+            aRad = ((aRad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+            let a = Math.round(aRad * 180 / Math.PI * 100) % 36000;
+            if (a < 0) {
+                a += 36000;
+            }
+            const snap = {
+                dx: Math.round(shift[0]),
+                dy: Math.round(shift[1]),
+                dz: Math.round(shift[2]),
+                a,
+            };
+            if (Math.hypot(snap.dx, snap.dz) <= CONNECTOR_SNAP_RADIUS + ideal
+                    && Math.abs(snap.dy) <= CONNECTOR_SNAP_VERTICAL) {
+                shifts.set(`${snap.dx},${snap.dy},${snap.dz},${snap.a}`, snap);
+            }
+        });
+        return [...shifts.values()];
+    }
+
+    snapActive() {
+        const type = this.typeFor(this.active);
+        this.cur.dx = 0;
+        this.cur.dy = 0;
+        this.cur.dz = 0;
+        if (!isCenteredType(type)) {
+            return;
+        }
+        let best = null;
+        const current = normaliseOrientation(this.cur.o ?? 0, type);
+        const orientations = this.orientationLocked
+            ? [[current, 0]]
+            : orientationOrder(current).filter(([, dist]) => dist <= 2);
+        for (const [o, dist] of orientations) {
+            const base = {
+                type: this.active,
+                x: this.cur.x,
+                y: this.cur.y,
+                z: this.cur.z,
+                o,
+                dx: 0,
+                dy: 0,
+                dz: 0,
+                a: this.cur.a || 0,
+            };
+            const shifts = [...this.connectorSnapShifts(base, type), ...this.gearSnapShifts(base, type)];
+            for (const snap of shifts) {
+                const shift = Math.hypot(snap.dx, snap.dy, snap.dz);
+                const candidate = {...base, ...snap};
+                if (!this.valid(candidate)) {
+                    continue;
+                }
+                if (!best || dist < best.dist || (dist === best.dist && shift < best.shift)) {
+                    best = {o, dist, shift, ...snap};
+                }
+            }
+            if (best && best.dist === 0) {
+                break;
+            }
+        }
+        if (best) {
+            this.cur.o = best.o;
+            this.cur.dx = best.dx;
+            this.cur.dy = best.dy;
+            this.cur.dz = best.dz;
+            if (best.a !== undefined) {
+                this.cur.a = best.a;
+            }
+        }
     }
 
     restsOn(low, high) {
@@ -649,7 +1896,7 @@ class Builder3d {
         }
         const a = this.aabbFor(brick, type);
         if (
-            brick.x < 0 || brick.z < 0 || brick.y < 0
+            brick.y < 0 || a[0] < -0.001 || a[2] < -0.001 || a[4] < -0.001
                 || a[1] > this.width * S + 0.001
                 || a[5] > this.depth * S + 0.001
                 || a[3] > this.maxheight * P + 0.001
@@ -661,9 +1908,10 @@ class Builder3d {
                 return false;
             }
             const b = this.aabbFor(other);
-            return a[0] < b[1] - 0.001 && b[0] < a[1] - 0.001
+            const overlap = a[0] < b[1] - 0.001 && b[0] < a[1] - 0.001
                 && a[2] < b[3] - 0.001 && b[2] < a[3] - 0.001
                 && a[4] < b[5] - 0.001 && b[4] < a[5] - 0.001;
+            return overlap && !this.connectorsAllow(brick, other);
         });
     }
 
@@ -671,10 +1919,11 @@ class Builder3d {
         if (!this.config.gravity) {
             return true;
         }
-        if (brick.y === 0) {
+        if (this.aabbFor(brick)[2] <= 0.001) {
             return true;
         }
-        return others.some((other) => other !== brick && this.restsOn(other, brick));
+        return others.some((other) => other !== brick
+            && (this.restsOn(other, brick) || this.connectorsSupportAllow(other, brick)));
     }
 
     allSupported(list) {
@@ -690,10 +1939,11 @@ class Builder3d {
                     continue;
                 }
                 const brick = list[i];
-                let ok = brick.y === 0;
+                let ok = this.aabbFor(brick)[2] <= 0.001;
                 if (!ok) {
                     for (let j = 0; j < list.length; j++) {
-                        if (supported.has(j) && this.restsOn(list[j], brick)) {
+                        if (supported.has(j)
+                                && (this.restsOn(list[j], brick) || this.connectorsSupportAllow(list[j], brick))) {
                             ok = true;
                             break;
                         }
@@ -716,6 +1966,9 @@ class Builder3d {
         if (!type) {
             return 0;
         }
+        if (this.designmode) {
+            return Infinity;
+        }
         return type.quantity === 0 ? Infinity : Math.max(0, type.quantity - this.usedCount(type.typeno));
     }
 
@@ -724,7 +1977,7 @@ class Builder3d {
         if (!type || this.collides(brick, this.bricks)) {
             return false;
         }
-        if (type.quantity !== 0 && this.usedCount(type.typeno) >= type.quantity) {
+        if (!this.designmode && type.quantity !== 0 && this.usedCount(type.typeno) >= type.quantity) {
             return false;
         }
         return this.supported(brick, this.bricks);
@@ -739,7 +1992,8 @@ class Builder3d {
         if (this.collides(brick, others)) {
             return false;
         }
-        if (type.quantity !== 0 && others.filter((b) => b.type === type.typeno).length >= type.quantity) {
+        if (!this.designmode && type.quantity !== 0
+                && others.filter((b) => b.type === type.typeno).length >= type.quantity) {
             return false;
         }
         return this.supported(brick, others);
@@ -754,34 +2008,78 @@ class Builder3d {
         if (this.active === Number(typeno)) {
             this.active = null;
             this.cur.off = 0;
+            this.orientationLocked = false;
+            this.announce(`${type.label} put back.`);
         } else {
             if (this.remaining(type) < 1) {
-                this.announce('There are no more of this brick.');
+                this.announce(`There are no more ${type.label} in the tray.`);
                 return;
             }
             this.active = Number(typeno);
-            this.selected = -1;
+            this.selection.clear();
+            this.selectionShift = null;
+            this.orientationLocked = false;
+            const centered = isCenteredType(type);
             const ext = this.extentsFor({type: Number(typeno), o: 0});
             this.cur = {
-                x: Math.floor((this.width * S - ext[0]) / (2 * S)),
-                z: Math.floor((this.depth * S - ext[2]) / (2 * S)),
+                x: Math.floor((this.width * S - ext[0]) / (2 * S))
+                    + (centered ? Math.floor(ext[0] / (2 * S)) : 0),
+                z: Math.floor((this.depth * S - ext[2]) / (2 * S))
+                    + (centered ? Math.floor(ext[2] / (2 * S)) : 0),
                 y: 0,
                 o: 0,
+                dx: 0,
+                dy: 0,
+                dz: 0,
+                g: 0,
+                a: 0,
                 off: 0,
             };
             this.settle();
+            this.announce(`${type.label} ready. Move with arrow keys, Page Up and Page Down; press Enter to place.`);
         }
         this.refresh();
     }
 
     cancel() {
+        const hadActive = this.active !== null;
         if (this.active !== null && this.movingRestore) {
             this.bricks.splice(this.movingRestore.index, 0, this.movingRestore.brick);
         }
         this.active = null;
         this.movingRestore = null;
         this.drag = null;
+        this.selectionShift = null;
         this.refresh();
+        if (hadActive) {
+            this.announce('Put back.');
+        }
+    }
+
+    deleteActive() {
+        if (this.active === null) {
+            return;
+        }
+        const restore = this.movingRestore;
+        if (!restore) {
+            this.cancel();
+            return;
+        }
+        const original = [...this.bricks];
+        original.splice(restore.index, 0, restore.brick);
+        this.undoStack.push(formatModel(original));
+        if (this.undoStack.length > 50) {
+            this.undoStack.shift();
+        }
+        this.redoStack = [];
+        this.active = null;
+        this.movingRestore = null;
+        this.drag = null;
+        this.selection.clear();
+        this.selectionShift = null;
+        this.cur.off = 0;
+        this.refresh();
+        this.announce(`Removed ${this.describeBrick(restore.brick)}. Bricks in the model: ${this.bricks.length}.`);
     }
 
     settle() {
@@ -791,10 +2089,15 @@ class Builder3d {
         const type = this.typeFor(this.active);
         const probe = {type: this.active, x: this.cur.x, y: 0, z: this.cur.z, o: this.cur.o};
         const ext = this.extentsFor(probe, type);
-        const maxX = Math.max(0, Math.floor((this.width * S - ext[0] + 0.001) / S));
-        const maxZ = Math.max(0, Math.floor((this.depth * S - ext[2] + 0.001) / S));
-        this.cur.x = clamp(this.cur.x, 0, maxX);
-        this.cur.z = clamp(this.cur.z, 0, maxZ);
+        const centered = isCenteredType(type);
+        const offX = centered ? Math.floor(ext[0] / (2 * S)) : 0;
+        const offZ = centered ? Math.floor(ext[2] / (2 * S)) : 0;
+        const minX = offX;
+        const maxX = offX + Math.max(0, Math.floor((this.width * S - ext[0] + 0.001) / S));
+        const minZ = offZ;
+        const maxZ = offZ + Math.max(0, Math.floor((this.depth * S - ext[2] + 0.001) / S));
+        this.cur.x = clamp(this.cur.x, minX, Math.max(minX, maxX));
+        this.cur.z = clamp(this.cur.z, minZ, Math.max(minZ, maxZ));
         probe.x = this.cur.x;
         probe.z = this.cur.z;
         const pa = this.aabbFor(probe, type);
@@ -810,6 +2113,7 @@ class Builder3d {
         const baseY = Math.ceil((top - 0.000001) / P);
         const maxY = Math.max(0, Math.floor((this.maxheight * P - ext[1] + 0.001) / P));
         this.cur.y = clamp(Math.max(0, baseY + this.cur.off), 0, maxY);
+        this.snapActive();
     }
 
     previewBrick() {
@@ -820,6 +2124,11 @@ class Builder3d {
             y: this.cur.y,
             z: this.cur.z,
             o: normaliseOrientation(this.cur.o, type),
+            dx: Math.round(this.cur.dx || 0),
+            dy: Math.round(this.cur.dy || 0),
+            dz: Math.round(this.cur.dz || 0),
+            g: this.cur.g || 0,
+            a: ((Number(this.cur.a) || 0) % 36000 + 36000) % 36000,
         };
     }
 
@@ -845,13 +2154,13 @@ class Builder3d {
         this.movingRestore = null;
         this.cur.off = 0;
         const type = this.typeFor(this.active);
-        if (type.quantity !== 0 && this.usedCount(type.typeno) >= type.quantity) {
+        if (!this.designmode && type.quantity !== 0 && this.usedCount(type.typeno) >= type.quantity) {
             this.active = null;
         } else {
             this.settle();
         }
         this.refresh();
-        this.announce('Brick placed.');
+        this.announce(`Placed ${this.describeBrick(brick)}. Bricks in the model: ${this.bricks.length}.`);
     }
 
     undo() {
@@ -860,7 +2169,8 @@ class Builder3d {
         }
         this.redoStack.push(formatModel(this.bricks));
         this.bricks = parseModel(this.undoStack.pop());
-        this.selected = -1;
+        this.selection.clear();
+        this.selectionShift = null;
         this.active = null;
         this.movingRestore = null;
         this.refresh();
@@ -873,7 +2183,8 @@ class Builder3d {
         }
         this.undoStack.push(formatModel(this.bricks));
         this.bricks = parseModel(this.redoStack.pop());
-        this.selected = -1;
+        this.selection.clear();
+        this.selectionShift = null;
         this.active = null;
         this.movingRestore = null;
         this.refresh();
@@ -886,23 +2197,133 @@ class Builder3d {
         }
         this.pushUndo();
         this.bricks = this.bricks.filter((brick) => this.isLocked(brick));
-        this.selected = -1;
+        this.selection.clear();
+        this.selectionShift = null;
         this.active = null;
         this.movingRestore = null;
         this.refresh();
         this.announce('All bricks cleared.');
     }
 
+    selectionIndices() {
+        return [...this.selection].filter((i) => i >= 0 && i < this.bricks.length).sort((a, b) => a - b);
+    }
+
+    selectBrick(index, additive = false) {
+        const brick = this.bricks[index];
+        this.selectionShift = null;
+        if (!brick) {
+            if (!additive) {
+                this.selection.clear();
+            }
+            return;
+        }
+        const group = brick.g
+            ? this.bricks.map((b, i) => (b.g === brick.g ? i : -1)).filter((i) => i >= 0)
+            : [index];
+        if (additive) {
+            const allSelected = group.every((i) => this.selection.has(i));
+            group.forEach((i) => {
+                if (allSelected) {
+                    this.selection.delete(i);
+                } else {
+                    this.selection.add(i);
+                }
+            });
+        } else {
+            this.selection.clear();
+            group.forEach((i) => this.selection.add(i));
+        }
+    }
+
+    groupSelected() {
+        const indices = this.selectionIndices();
+        if (!indices.length) {
+            return;
+        }
+        const max = this.bricks.reduce((m, b) => Math.max(m, Number(b.g) || 0), 0);
+        const g = max + 1;
+        this.selectionShift = null;
+        this.pushUndo();
+        indices.forEach((i) => {
+            this.bricks[i].g = g;
+        });
+        this.refresh();
+        this.announce(`Grouped ${indices.length} bricks.`);
+    }
+
+    ungroupSelected() {
+        const indices = this.selectionIndices();
+        if (!indices.length) {
+            return;
+        }
+        this.selectionShift = null;
+        this.pushUndo();
+        indices.forEach((i) => {
+            this.bricks[i].g = 0;
+        });
+        this.refresh();
+        this.announce('Ungrouped selected bricks.');
+    }
+
+    translateSelection(dx, dy, dz) {
+        const indices = this.selectionIndices();
+        if (!indices.length) {
+            return false;
+        }
+        if (indices.some((i) => this.isLocked(this.bricks[i]))) {
+            this.announce('A selected brick is locked because it is right.');
+            return false;
+        }
+        const base = this.selectionShift || {dx: 0, dy: 0, dz: 0};
+        const next = {dx: base.dx + dx, dy: base.dy + dy, dz: base.dz + dz};
+        if (!next.dx && !next.dy && !next.dz) {
+            this.selectionShift = null;
+            this.refresh();
+            return true;
+        }
+        const moving = new Set(indices);
+        const candidate = this.bricks.map((b, i) => (moving.has(i)
+            ? {...b, x: b.x + next.dx, y: b.y + next.dy, z: b.z + next.dz}
+            : b));
+        for (const i of indices) {
+            const brick = candidate[i];
+            const others = candidate.filter((_, j) => j !== i);
+            if (this.collides(brick, others)) {
+                return false;
+            }
+        }
+        if (this.allSupported(candidate)) {
+            this.pushUndo();
+            this.bricks = candidate;
+            this.selectionShift = null;
+            this.refresh();
+            return true;
+        }
+        // Keep an unsupported move as a temporary visual shift so the group can be
+        // moved over a support before it is committed.
+        this.selectionShift = next;
+        this.refresh();
+        return true;
+    }
+
     startMoveSelected() {
-        if (this.selected < 0) {
+        const indices = this.selectionIndices();
+        if (indices.length !== 1) {
+            if (indices.length > 1) {
+                this.announce('Drag the selection or use the arrow keys to move it together.');
+            }
             return false;
         }
-        if (!this.startMoveIndex(this.selected)) {
+        if (!this.startMoveIndex(indices[0])) {
             return false;
         }
+        const picked = this.movingRestore?.brick;
         this.settle();
         this.refresh();
-        this.announce('Brick picked up. Click the baseplate to place it.');
+        this.announce(picked
+            ? `Picked up ${this.describeBrick(picked)}. Move with arrow keys and press Enter to place, Escape to cancel.`
+            : 'Brick picked up. Move with arrow keys and press Enter to place, Escape to cancel.');
         return true;
     }
 
@@ -910,35 +2331,41 @@ class Builder3d {
         if (this.active !== null) {
             return true;
         }
-        if (this.selected >= 0) {
+        const indices = this.selectionIndices();
+        if (indices.length === 1) {
             return this.startMoveSelected();
         }
         return false;
     }
 
     isLocked(brick) {
-        return this.locked.has(`${brick.type}:${brick.x},${brick.y},${brick.z},${brick.o ?? 0}`);
+        return this.locked.has(formatModel([{...brick, g: 0}]));
     }
 
     removeSelected() {
-        if (this.selected < 0 || this.selected >= this.bricks.length) {
+        const indices = this.selectionIndices();
+        if (!indices.length) {
             return;
         }
-        const brick = this.bricks[this.selected];
-        if (this.isLocked(brick)) {
+        if (indices.some((i) => this.isLocked(this.bricks[i]))) {
             this.announce('That brick is locked because it is right.');
             return;
         }
-        const rest = this.bricks.filter((_, i) => i !== this.selected);
+        this.selectionShift = null;
+        const moving = new Set(indices);
+        const removedDescriptions = indices.map((i) => this.describeBrick(this.bricks[i]));
+        const rest = this.bricks.filter((_, i) => !moving.has(i));
         if (!this.allSupported(rest)) {
             this.announce('Remove the bricks held by this one first.');
             return;
         }
         this.pushUndo();
         this.bricks = rest;
-        this.selected = -1;
+        this.selection.clear();
         this.refresh();
-        this.announce('Brick removed.');
+        this.announce(indices.length > 1
+            ? `Removed ${indices.length} bricks. Bricks in the model: ${this.bricks.length}.`
+            : `Removed ${removedDescriptions[0]}. Bricks in the model: ${this.bricks.length}.`);
     }
 
     startMoveIndex(index) {
@@ -958,8 +2385,21 @@ class Builder3d {
         this.movingRestore = {brick, index};
         this.bricks = rest;
         this.active = brick.type;
-        this.selected = -1;
-        this.cur = {x: brick.x, y: brick.y, z: brick.z, o: brick.o ?? 0, off: 0};
+        this.selection.clear();
+        this.selectionShift = null;
+        this.orientationLocked = false;
+        this.cur = {
+            x: brick.x,
+            y: brick.y,
+            z: brick.z,
+            o: brick.o ?? 0,
+            dx: brick.dx || 0,
+            dy: brick.dy || 0,
+            dz: brick.dz || 0,
+            g: brick.g || 0,
+            a: brick.a || 0,
+            off: 0,
+        };
         return true;
     }
 
@@ -967,52 +2407,97 @@ class Builder3d {
         if (!this.ensureActiveFromSelection()) {
             return;
         }
+        this.selectionShift = null;
         const type = this.typeFor(this.active);
+        const centered = isCenteredType(type);
         const old = this.extentsFor({type: this.active, o: this.cur.o}, type);
         this.cur.o = rotateOrientation(this.cur.o ?? 0, axis, dir);
+        this.orientationLocked = true;
         const now = this.extentsFor({type: this.active, o: this.cur.o}, type);
-        this.cur.x += Math.trunc((old[0] - now[0]) / (2 * S));
-        this.cur.z += Math.trunc((old[2] - now[2]) / (2 * S));
+        if (centered) {
+            const oldW = Math.round(old[0] / S);
+            const oldD = Math.round(old[2] / S);
+            const newW = Math.round(now[0] / S);
+            const newD = Math.round(now[2] / S);
+            const cx = 2 * this.cur.x + (oldW % 2);
+            const cz = 2 * this.cur.z + (oldD % 2);
+            this.cur.x = Math.round((cx - (newW % 2)) / 2);
+            this.cur.z = Math.round((cz - (newD % 2)) / 2);
+        } else {
+            this.cur.x += Math.trunc((old[0] - now[0]) / (2 * S));
+            this.cur.z += Math.trunc((old[2] - now[2]) / (2 * S));
+        }
         this.settle();
         this.refresh();
+        this.announce(`Rotated ${type.label}.`);
     }
 
     lift(n) {
+        if (this.active === null && this.selectionIndices().length) {
+            if (!this.translateSelection(0, n, 0)) {
+                this.announce('The selected bricks cannot move there.');
+            }
+            return;
+        }
         if (!this.ensureActiveFromSelection()) {
             return;
         }
         this.cur.off += n;
         this.settle();
         this.refresh();
+        const moved = this.previewBrick();
+        this.announce(`Moved ${this.describeBrick(moved)}.${this.softValid(moved) ? '' : ' It cannot go here.'}`);
     }
 
     nudge(dx, dz) {
-        if (!this.ensureActiveFromSelection()) {
-            return;
-        }
         const turns = ((Math.round(this.theta / (Math.PI / 2)) % 4) + 4) % 4;
         for (let i = 0; i < turns; i++) {
             [dx, dz] = [dz, -dx];
+        }
+        if (this.active === null && this.selectionIndices().length) {
+            if (!this.translateSelection(dx, 0, dz)) {
+                this.announce('The selected bricks cannot move there.');
+            }
+            return;
+        }
+        if (!this.ensureActiveFromSelection()) {
+            return;
         }
         this.cur.x += dx;
         this.cur.z += dz;
         this.cur.off = 0;
         this.settle();
         this.refresh();
+        const moved = this.previewBrick();
+        this.announce(`Moved ${this.describeBrick(moved)}.${this.softValid(moved) ? '' : ' It cannot go here.'}`);
     }
 
     pickSame() {
-        if (this.active !== null || this.selected < 0 || this.selected >= this.bricks.length) {
+        const indices = this.selectionIndices();
+        if (this.active !== null || indices.length !== 1) {
             return;
         }
-        const brick = this.bricks[this.selected];
+        const brick = this.bricks[indices[0]];
         const type = this.typeFor(brick.type);
         if (!type || this.remaining(type) < 1) {
             return;
         }
         this.active = brick.type;
-        this.selected = -1;
-        this.cur = {x: brick.x, y: 0, z: brick.z, o: brick.o ?? 0, off: 0};
+        this.selection.clear();
+        this.selectionShift = null;
+        this.orientationLocked = false;
+        this.cur = {
+            x: brick.x,
+            y: 0,
+            z: brick.z,
+            o: brick.o ?? 0,
+            dx: brick.dx || 0,
+            dy: brick.dy || 0,
+            dz: brick.dz || 0,
+            g: 0,
+            a: brick.a || 0,
+            off: 0,
+        };
         this.settle();
         this.refresh();
     }
@@ -1051,15 +2536,22 @@ class Builder3d {
             normal.negate();
         }
         const at = hit.point.clone().addScaledVector(normal, 1);
+        const type = this.typeFor(this.active);
         const ext = this.extentsFor({type: this.active, o: this.cur.o});
-        const oldx = this.cur.x;
-        const oldz = this.cur.z;
-        const oldy = this.cur.y;
-        this.cur.x = Math.round((at.x + this.width * S / 2 - ext[0] / 2) / S);
-        this.cur.z = Math.round((at.z + this.depth * S / 2 - ext[2] / 2) / S);
+        const old = {
+            x: this.cur.x, y: this.cur.y, z: this.cur.z, o: this.cur.o,
+            dx: this.cur.dx, dy: this.cur.dy, dz: this.cur.dz, a: this.cur.a,
+        };
+        const centered = isCenteredType(type);
+        const minX = Math.round((at.x + this.width * S / 2 - ext[0] / 2) / S);
+        const minZ = Math.round((at.z + this.depth * S / 2 - ext[2] / 2) / S);
+        this.cur.x = minX + (centered ? Math.floor(ext[0] / (2 * S)) : 0);
+        this.cur.z = minZ + (centered ? Math.floor(ext[2] / (2 * S)) : 0);
         this.cur.off = 0;
         this.settle();
-        if (this.cur.x !== oldx || this.cur.z !== oldz || this.cur.y !== oldy) {
+        if (this.cur.x !== old.x || this.cur.z !== old.z || this.cur.y !== old.y
+                || this.cur.o !== old.o || this.cur.dx !== old.dx || this.cur.dy !== old.dy
+                || this.cur.dz !== old.dz || (this.cur.a || 0) !== (old.a || 0)) {
             this.refresh();
         }
     }
@@ -1094,12 +2586,17 @@ class Builder3d {
         }
         this.drag = {x: e.clientX, y: e.clientY, moved: false, mode: 'orbit', button: e.button};
         if (this.readonly) {
+            if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
+                this.drag.mode = 'pan';
+            }
+            return;
+        }
+        if (e.button === 1) {
+            this.drag.mode = 'pan';
             return;
         }
         if (e.button === 2) {
-            if (this.active !== null) {
-                this.drag.mode = 'context';
-            }
+            this.drag.mode = this.active !== null ? 'context' : 'pan';
             return;
         }
         if (e.button !== 0) {
@@ -1111,13 +2608,79 @@ class Builder3d {
         } else {
             const hit = this.brickAt(e);
             if (hit) {
-                this.selected = hit.index;
-                this.drag.mode = 'grab';
-                this.drag.index = hit.index;
-                this.drag.point = hit.hit.point.clone();
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                if (additive) {
+                    this.selectBrick(hit.index, true);
+                    this.drag.mode = 'select';
+                    this.refresh();
+                    return;
+                }
+                if (!this.selection.has(hit.index)) {
+                    this.selectBrick(hit.index, false);
+                }
+                const indices = this.selectionIndices();
+                if (indices.length > 1) {
+                    this.drag.mode = 'group';
+                    this.drag.indices = indices;
+                    this.drag.start = hit.hit.point.clone();
+                    this.drag.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.hit.point.y);
+                    this.drag.originals = indices.map((i) => ({...this.bricks[i]}));
+                    this.drag.before = formatModel(this.bricks);
+                    this.drag.lastDx = 0;
+                    this.drag.lastDz = 0;
+                    this.drag.undoPushed = false;
+                } else {
+                    this.drag.mode = 'grab';
+                    this.drag.index = hit.index;
+                    this.drag.point = hit.hit.point.clone();
+                }
                 this.refresh();
             }
         }
+    }
+
+    moveGroupDrag(e) {
+        const raycaster = this.aim(e);
+        const at = raycaster.ray.intersectPlane(this.drag.plane, new THREE.Vector3());
+        if (!at) {
+            return;
+        }
+        const dx = Math.round((at.x - this.drag.start.x) / S);
+        const dz = Math.round((at.z - this.drag.start.z) / S);
+        if (dx === this.drag.lastDx && dz === this.drag.lastDz) {
+            return;
+        }
+        const moving = new Set(this.drag.indices);
+        const originalByIndex = new Map();
+        this.drag.indices.forEach((i, n) => originalByIndex.set(i, this.drag.originals[n]));
+        const candidate = this.bricks.map((b, i) => {
+            if (!moving.has(i)) {
+                return b;
+            }
+            const o = originalByIndex.get(i);
+            return {...o, x: o.x + dx, z: o.z + dz};
+        });
+        for (const i of this.drag.indices) {
+            const others = candidate.filter((_, j) => j !== i);
+            if (this.collides(candidate[i], others)) {
+                return;
+            }
+        }
+        if (!this.allSupported(candidate)) {
+            return;
+        }
+        if (!this.drag.undoPushed) {
+            this.undoStack.push(this.drag.before);
+            if (this.undoStack.length > 50) {
+                this.undoStack.shift();
+            }
+            this.redoStack = [];
+            this.drag.undoPushed = true;
+        }
+        this.bricks = candidate;
+        this.drag.lastDx = dx;
+        this.drag.lastDz = dz;
+        this.refresh();
     }
 
     onPointerMove(e) {
@@ -1148,18 +2711,39 @@ class Builder3d {
             }
             this.drag.moved = true;
             if (this.drag.mode === 'grab') {
-                if (this.startMoveIndex(this.drag.index)) {
+                const component = this.connectedComponent(this.drag.index);
+                if (component.length > 1) {
+                    this.selection = new Set(component);
+                    this.selectionShift = null;
+                    this.drag.mode = 'group';
+                    this.drag.indices = component;
+                    this.drag.start = this.drag.point.clone();
+                    this.drag.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.drag.point.y);
+                    this.drag.originals = component.map((i) => ({...this.bricks[i]}));
+                    this.drag.before = formatModel(this.bricks);
+                    this.drag.lastDx = 0;
+                    this.drag.lastDz = 0;
+                    this.drag.undoPushed = false;
+                    this.refresh();
+                } else if (this.startMoveIndex(this.drag.index)) {
                     this.drag.mode = 'slide';
                 } else {
                     this.drag.mode = 'orbit';
                 }
             }
         }
+        if (this.drag.mode === 'context') {
+            this.drag.mode = 'pan';
+        }
         if (this.drag.mode === 'slide' || this.drag.mode === 'ghost') {
             this.targetFromEvent(e);
+        } else if (this.drag.mode === 'group') {
+            this.moveGroupDrag(e);
         } else if (this.drag.mode === 'orbit') {
             this.theta -= (now.x - old.x) * 0.008;
             this.phi = clamp(this.phi - (now.y - old.y) * 0.008, 0.12, 1.5);
+        } else if (this.drag.mode === 'pan') {
+            this.panBy(now.x - old.x, now.y - old.y);
         }
     }
 
@@ -1179,20 +2763,25 @@ class Builder3d {
                 }
             }
         } else if (this.drag?.mode === 'context') {
-            if (this.active !== null) {
+            if (this.active !== null && !this.drag.moved) {
                 this.rotate('Y', 1);
             }
         } else if (this.drag?.mode === 'ghost') {
             this.targetFromEvent(e);
             this.place();
+        } else if (this.drag?.mode === 'group' || this.drag?.mode === 'select') {
+            // Selection and group translation were handled on pointerdown/move.
         } else if (this.drag && !this.drag.moved && e.button === 0) {
             if (this.active !== null) {
                 this.targetFromEvent(e);
                 this.place();
-            } else {
+            } else if (!e.shiftKey && !e.ctrlKey && !e.metaKey) {
                 const hit = this.brickAt(e);
-                this.selected = hit ? hit.index : -1;
-                this.refresh();
+                if (!hit) {
+                    this.selection.clear();
+                    this.selectionShift = null;
+                    this.refresh();
+                }
             }
         }
         if (!this.pointers.size) {
@@ -1256,8 +2845,12 @@ class Builder3d {
         this.placed.clear();
         const marks = this.readonly && Array.isArray(this.config.marks) ? this.config.marks : null;
         const markSize = Math.max(24, Math.max(this.width, this.depth) * S * 0.045);
+        const shift = this.selectionShift;
         this.bricks.forEach((brick, index) => {
-            const model = this.createModel(brick, 'normal');
+            const shown = shift && this.selection.has(index)
+                ? {...brick, x: brick.x + shift.dx, y: brick.y + shift.dy, z: brick.z + shift.dz}
+                : brick;
+            const model = this.createModel(shown, 'normal');
             model.userData.index = index;
             model.traverse((o) => {
                 o.userData.index = index;
@@ -1276,10 +2869,11 @@ class Builder3d {
                 this.placed.add(sprite);
             }
             this.placed.add(model);
-            if (index === this.selected && !box.isEmpty()) {
+            if (this.selection.has(index) && !box.isEmpty()) {
                 this.placed.add(new THREE.Box3Helper(box, 0xff9800));
             }
         });
+        this.updateAccessibleBricks();
     }
 
     rebuildOverlay() {
@@ -1346,6 +2940,10 @@ class Builder3d {
     }
 
     captureImage(width = 960, height = 720) {
+        if (this.selectionShift) {
+            this.selectionShift = null;
+            this.rebuildPlaced();
+        }
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -1370,13 +2968,17 @@ class Builder3d {
         const cam = this.camera.clone();
         cam.aspect = width / height;
         cam.updateProjectionMatrix();
-        const cy = Math.min(this.maxheight * P * 0.3, 40);
+        const target = new THREE.Vector3(
+            this.pan.x,
+            this.pan.y + Math.min(this.maxheight * P * 0.3, 40),
+            this.pan.z
+        );
         cam.position.set(
             Math.sin(this.phi) * Math.sin(this.theta),
             Math.cos(this.phi),
             Math.sin(this.phi) * Math.cos(this.theta)
-        ).multiplyScalar(this.dist).add(new THREE.Vector3(0, cy, 0));
-        cam.lookAt(0, cy, 0);
+        ).multiplyScalar(this.dist).add(target);
+        cam.lookAt(target);
         renderer.outputEncoding = THREE.sRGBEncoding;
         renderer.setPixelRatio(1);
         renderer.setSize(width, height, false);
@@ -1456,6 +3058,7 @@ export const attach = async(root, field, config) => {
                 depth: Number(raw.depth) || geometry.d,
                 height: Number(raw.height) || geometry.h,
                 period: Number(raw.period) || geometry.period || 4,
+                connectors: raw.connectors || [],
                 geometry,
             };
             types.push(type);

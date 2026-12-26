@@ -22,6 +22,7 @@ use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use qtype_brickbuild;
+use qtype_brickbuild\connectors;
 use qtype_brickbuild\ldraw;
 use qtype_brickbuild\ldrawcolours;
 
@@ -161,6 +162,7 @@ class get_preview3d extends external_api {
                     'depth' => $type->depth,
                     'height' => $type->height,
                     'period' => $type->period,
+                    'connectors' => connectors::ports_for_type($type),
                     'geometry' => $part,
                 ];
             }

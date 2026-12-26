@@ -48,7 +48,9 @@
         </figure>
         <figure class="brickbuild-build">
             <figcaption>{{canvascaption}}</figcaption>
-            <div class="brickbuild3d-stage" data-region="stage" role="application" aria-label="{{label}}">
+            <p id="{{id}}-keyhelp" class="visually-hidden">{{#str}} keyhelp3d, qtype_brickbuild {{/str}}</p>
+            <div class="brickbuild3d-stage" data-region="stage" role="application" aria-label="{{label}}"
+                 aria-describedby="{{id}}-keyhelp">
                 <canvas data-region="view" class="brickbuild3d-canvas"></canvas>
             </div>
             <p class="brickbuild3d-help">{{#str}} placehelp3d, qtype_brickbuild {{/str}}</p>
@@ -77,7 +79,7 @@
         </ul>
     </noscript>
     <input type="hidden" name="{{fieldname}}" value="{{value}}" data-region="model">
-    <div class="brickbuild3d-status sr-only" data-region="status" aria-live="polite"></div>
+    <div class="brickbuild3d-status sr-only" data-region="status" role="status" aria-live="polite"></div>
     {{/readonly}}
     {{#summary}}
     <p class="brickbuild-summary">{{summary}}</p>

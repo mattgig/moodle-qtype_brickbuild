@@ -29,7 +29,7 @@ $definitions = [
         'mode' => cache_store::MODE_APPLICATION,
         'simplekeys' => true,
         'simpledata' => false,
-        'ttl' => 86400,
+        'ttl' => 2592000,
         'staticacceleration' => true,
     ],
 ];

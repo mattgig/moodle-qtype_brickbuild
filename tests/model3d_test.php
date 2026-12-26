@@ -75,7 +75,10 @@ final class model3d_test extends \advanced_testcase {
 
     public function test_parse_old_and_new_format(): void {
         $old = model3d::parse('0:1,2,3,1');
-        $this->assertSame([['type' => 0, 'x' => 1, 'y' => 2, 'z' => 3, 'o' => 1]], $old->get_bricks());
+        $this->assertSame([[
+            'type' => 0, 'x' => 1, 'y' => 2, 'z' => 3, 'o' => 1,
+            'dx' => 0, 'dy' => 0, 'dz' => 0, 'g' => 0, 'a' => 0,
+        ]], $old->get_bricks());
         $this->assertSame('0:1,2,3,1', $old->to_string());
 
         $new = model3d::parse('0:0,1,2,23;1:3,0,4,0');
@@ -83,6 +86,18 @@ final class model3d_test extends \advanced_testcase {
         $this->assertSame('1:3,0,4,0;0:0,1,2,23', $new->to_string());
         $this->assertSame(0, model3d::parse('0:0,0,0,24')->count());
         $this->assertSame(0, model3d::parse('bad')->count());
+
+        $offset = model3d::parse('0:1,2,3,1,4,-2,6');
+        $this->assertSame('0:1,2,3,1,4,-2,6', $offset->to_string());
+        $this->assertSame([4, -2, 6], [$offset->get_bricks()[0]['dx'], $offset->get_bricks()[0]['dy'],
+            $offset->get_bricks()[0]['dz']]);
+        $grouped = model3d::parse('0:1,2,3,1,0,0,0,7');
+        $this->assertSame(7, $grouped->get_bricks()[0]['g']);
+        $this->assertSame('0:1,2,3,1,0,0,0,7', $grouped->to_string());
+        $this->assertSame('0:1,2,3,1', $grouped->to_string(false));
+        $angled = model3d::parse('0:1,2,3,1,4,-2,6,0,1125');
+        $this->assertSame(1125, $angled->get_bricks()[0]['a']);
+        $this->assertSame('0:1,2,3,1,4,-2,6,0,1125', $angled->to_string());
     }
 
     public function test_rotated_extents_and_bounds_use_ldu_aabb(): void {
@@ -132,6 +147,27 @@ final class model3d_test extends \advanced_testcase {
         $this->assertSame([model3d::REJECT_SUPPORT], array_map(fn($r) => $r[1], $rejected));
     }
 
+    public function test_matching_uses_symmetry_of_axles_and_bricks(): void {
+        $axle = (object) [
+            'typeno' => 0, 'partnumber' => '3705', 'name' => 'Technic Axle 4',
+            'width' => 4, 'depth' => 1, 'height' => 2, 'period' => 2, 'quantity' => 0,
+        ];
+        $answer = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 2, 'o' => 0]]);
+        $flipped = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 2, 'o' => 2]]);
+        $this->assertSame([0 => 0], $flipped->match($answer, false, true, [0 => $axle]));
+        $rotated = model3d::rotate_orientation(0, 'X', 1);
+        $turned = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 2, 'o' => $rotated]]);
+        $this->assertSame([0 => 0], $turned->match($answer, false, true, [0 => $axle]));
+
+        $slope = (object) [
+            'typeno' => 1, 'partnumber' => '3039', 'name' => 'Slope 2 x 2',
+            'width' => 2, 'depth' => 2, 'height' => 3, 'period' => 4, 'quantity' => 0,
+        ];
+        $a = new model3d([['type' => 1, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 0]]);
+        $b = new model3d([['type' => 1, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 1]]);
+        $this->assertSame([], $b->match($a, false, true, [1 => $slope]));
+    }
+
     public function test_matching_exact_anywhere_and_rotation(): void {
         $types = $this->types();
         $answer = new model3d([['type' => 0, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 0]]);
@@ -144,6 +180,18 @@ final class model3d_test extends \advanced_testcase {
         $this->assertSame([0 => 0], $matches);
         $this->assertSame([-2, 0, -1], [$dx, $dy, $dz]);
         $this->assertSame([], $turned->match($answer, true, true));
+
+        $slidanswer = new model3d([[
+            'type' => 0, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 0, 'dx' => 4, 'dy' => 0, 'dz' => 0,
+        ]]);
+        $slid = new model3d([[
+            'type' => 0, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 0, 'dx' => 0, 'dy' => 0, 'dz' => 0,
+        ]]);
+        $this->assertSame([0 => 0], $slid->match($slidanswer, false, true));
+        $farslid = new model3d([[
+            'type' => 0, 'x' => 1, 'y' => 0, 'z' => 1, 'o' => 0, 'dx' => 20, 'dy' => 0, 'dz' => 0,
+        ]]);
+        $this->assertSame([], $farslid->match($slidanswer, false, true));
 
         [$model] = model3d::parse('0:0,0,0,0')->clean($types, 6, 6, 24, false);
         $this->assertSame('0:0,0,0,0', $model->to_string());

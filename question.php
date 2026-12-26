@@ -243,7 +243,8 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
             return $this->get_model3d($response)->match(
                 $this->get_answer3d(),
                 $this->positionmode == self::POSITION_ANYWHERE,
-                (bool) $this->gravity
+                (bool) $this->gravity,
+                $this->bricks3
             );
         }
         return $this->get_model($response)->match(
@@ -419,7 +420,8 @@ class qtype_brickbuild_question extends question_graded_automatically_with_count
     #[\Override]
     public function is_same_response(array $prevresponse, array $newresponse) {
         if ($this->is_3d()) {
-            return $this->get_model3d($prevresponse)->to_string() === $this->get_model3d($newresponse)->to_string();
+            return $this->get_model3d($prevresponse)->to_string(false)
+                === $this->get_model3d($newresponse)->to_string(false);
         }
         return $this->get_model($prevresponse)->to_string() === $this->get_model($newresponse)->to_string();
     }

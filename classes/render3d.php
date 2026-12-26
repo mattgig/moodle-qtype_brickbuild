@@ -117,25 +117,13 @@ class render3d {
             if (!$geom) {
                 continue;
             }
-            $w = (int) $geom['w'];
-            $d = (int) $geom['d'];
             $h = (int) $geom['h'];
-            $o = (int) ($brick['o'] ?? 0);
-            $m = model3d::orientation_matrix($o);
-            $min = model3d::rotated_min(
-                $w * self::STUD_PITCH,
-                $d * self::STUD_PITCH,
-                $h * self::PLATE_HEIGHT,
-                $o
-            );
-            $tx = $brick['x'] * self::STUD_PITCH - $min[0];
-            $ty = $brick['y'] * self::PLATE_HEIGHT - $min[1];
-            $tz = $brick['z'] * self::STUD_PITCH - $min[2];
-            $transform = function (array $v) use ($m, $tx, $ty, $tz): array {
+            [$m, $t] = model3d::placement_transform($brick, $type);
+            $transform = function (array $v) use ($m, $t): array {
                 return [
-                    $m[0] * $v[0] + $m[1] * $v[1] + $m[2] * $v[2] + $tx,
-                    $m[3] * $v[0] + $m[4] * $v[1] + $m[5] * $v[2] + $ty,
-                    $m[6] * $v[0] + $m[7] * $v[1] + $m[8] * $v[2] + $tz,
+                    $m[0] * $v[0] + $m[1] * $v[1] + $m[2] * $v[2] + $t[0],
+                    $m[3] * $v[0] + $m[4] * $v[1] + $m[5] * $v[2] + $t[1],
+                    $m[6] * $v[0] + $m[7] * $v[1] + $m[8] * $v[2] + $t[2],
                 ];
             };
             $hex = ldrawcolours::get($type->colour ?? '0')['hex'];
@@ -364,26 +352,6 @@ class render3d {
         $data = ob_get_clean();
         imagedestroy($out);
         return is_string($data) && $data !== '' ? $data : null;
-    }
-
-    /**
-     * A small drawing of one brick, for swatches and trays.
-     *
-     * @param array $geometry part geometry array.
-     * @param string $colourcode LDraw colour code.
-     * @param string $label
-     * @return string SVG HTML.
-     */
-    public static function thumbnail(array $geometry, string $colourcode, string $label = ''): string {
-        $type = (object) [
-            'colour' => $colourcode,
-            'geometry' => $geometry,
-            'width' => $geometry['w'],
-            'depth' => $geometry['d'],
-            'height' => $geometry['h'],
-        ];
-        $model = new model3d([['type' => 0, 'x' => 0, 'y' => 0, 'z' => 0, 'o' => 0]]);
-        return self::render($model, [0 => $type], null, null, $label);
     }
 
     /**

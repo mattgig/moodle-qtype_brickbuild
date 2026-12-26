@@ -68,8 +68,16 @@ class ldraw {
         if ($number === '' || !preg_match('/^[a-z0-9_.-]+$/', $number) || strlen($number) > 80) {
             throw new \moodle_exception('errorpartnumber', 'qtype_brickbuild', '', $number);
         }
+        $pre = __DIR__ . '/../pregenerated/catalog/' . $number . '.json';
+        if (is_readable($pre)) {
+            $part = json_decode((string) file_get_contents($pre), true);
+            if (is_array($part) && !empty($part['tris'])) {
+                return $part;
+            }
+        }
         $cache = \cache::make('qtype_brickbuild', 'ldraw');
-        $key = 'part_' . sha1(self::base_url() . '|' . $number);
+        $version = (string) (get_config('qtype_brickbuild', 'version') ?: '0');
+        $key = 'part_' . sha1(self::base_url() . '|' . $version . '|' . $number);
         $cached = $cache->get($key);
         if (is_array($cached)) {
             return $cached;
@@ -232,7 +240,8 @@ class ldraw {
         self::$loading[$name] = true;
         try {
             $cache = \cache::make('qtype_brickbuild', 'ldraw');
-            $rawkey = 'raw_' . sha1(self::base_url() . '|' . $name);
+            $version = (string) (get_config('qtype_brickbuild', 'version') ?: '0');
+            $rawkey = 'raw_' . sha1(self::base_url() . '|' . $version . '|' . $name);
             $raw = $cache->get($rawkey);
             if (!is_array($raw) || !isset($raw['text']) || !isset($raw['path'])) {
                 $ispart = strpos($name, 's/') === 0 || preg_match('/^\d+[a-z]?\.dat$/', $name);

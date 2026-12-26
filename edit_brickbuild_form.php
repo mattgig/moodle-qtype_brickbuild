@@ -328,7 +328,11 @@ class qtype_brickbuild_edit_form extends question_edit_form {
             html_writer::div(
                 html_writer::div('Loading…', 'brickbuild3d-picker-loading'),
                 'brickbuild3d-picker',
-                ['data-region' => 'brickbuild3d-picker', 'data-colours' => $colours]
+                [
+                    'data-region' => 'brickbuild3d-picker',
+                    'data-colours' => $colours,
+                    'data-version' => (string) (get_config('qtype_brickbuild', 'version') ?: '0'),
+                ]
             )
             . html_writer::tag(
                 'p',

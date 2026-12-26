@@ -50,6 +50,9 @@ class model3d {
     /** Plate height in LDU. */
     const PLATE_HEIGHT = 8;
 
+    /** Maximum sub-grid offset difference accepted when matching slid connector parts. */
+    const MATCH_OFFSET_TOLERANCE = 10.0;
+
     /** @var array[] bricks, each ['type','x','y','z','o']. */
     protected $bricks = [];
 
@@ -197,7 +200,7 @@ class model3d {
      */
     public static function normalise_orientation(int $o, \stdClass $type): int {
         $o = (($o % 24) + 24) % 24;
-        if ($o < 4) {
+        if ($o < 4 && empty(connectors::ports_for_type($type))) {
             $period = max(1, (int) ($type->period ?? 4));
             return $o % $period;
         }
@@ -264,6 +267,11 @@ class model3d {
                 'y' => (int) $brick['y'],
                 'z' => (int) $brick['z'],
                 'o' => ((int) ($brick['o'] ?? $brick['r'] ?? 0) % 24 + 24) % 24,
+                'dx' => (int) ($brick['dx'] ?? 0),
+                'dy' => (int) ($brick['dy'] ?? 0),
+                'dz' => (int) ($brick['dz'] ?? 0),
+                'g' => (int) ($brick['g'] ?? 0),
+                'a' => (((int) ($brick['a'] ?? 0) % 36000) + 36000) % 36000,
             ];
         }
         usort($this->bricks, [self::class, 'compare']);
@@ -277,7 +285,8 @@ class model3d {
      * @return int
      */
     protected static function compare(array $a, array $b): int {
-        return [$a['y'], $a['x'], $a['z'], $a['type'], $a['o']] <=> [$b['y'], $b['x'], $b['z'], $b['type'], $b['o']];
+        return [$a['y'], $a['x'], $a['z'], $a['type'], $a['o'], $a['dx'], $a['dy'], $a['dz'], $a['a'] ?? 0]
+            <=> [$b['y'], $b['x'], $b['z'], $b['type'], $b['o'], $b['dx'], $b['dy'], $b['dz'], $b['a'] ?? 0];
     }
 
     /**
@@ -294,7 +303,9 @@ class model3d {
             return new self();
         }
         foreach (array_slice(explode(';', $value, $maxbricks + 1), 0, $maxbricks) as $part) {
-            if (preg_match('/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,2})$/', trim($part), $matches)) {
+            $pattern = '/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,2})'
+                . '(?:,(-?\d{1,4}),(-?\d{1,4}),(-?\d{1,4})(?:,(\d{1,4})(?:,(-?\d{1,5}))?)?)?$/';
+            if (preg_match($pattern, trim($part), $matches)) {
                 $o = (int) $matches[5];
                 if ($o >= 24) {
                     continue;
@@ -305,6 +316,11 @@ class model3d {
                     'y' => (int) $matches[3],
                     'z' => (int) $matches[4],
                     'o' => $o,
+                    'dx' => (int) ($matches[6] ?? 0),
+                    'dy' => (int) ($matches[7] ?? 0),
+                    'dz' => (int) ($matches[8] ?? 0),
+                    'g' => (int) ($matches[9] ?? 0),
+                    'a' => ((((int) ($matches[10] ?? 0)) % 36000) + 36000) % 36000,
                 ];
             }
         }
@@ -316,11 +332,21 @@ class model3d {
      *
      * @return string
      */
-    public function to_string(): string {
-        return implode(';', array_map(
-            fn($brick) => "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}",
-            $this->bricks
-        ));
+    public function to_string(bool $withgroups = true): string {
+        return implode(';', array_map(function ($brick) use ($withgroups) {
+            $text = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
+            $a = (int) ($brick['a'] ?? 0);
+            if ($brick['dx'] || $brick['dy'] || $brick['dz'] || ($withgroups && $brick['g']) || $a) {
+                $text .= ",{$brick['dx']},{$brick['dy']},{$brick['dz']}";
+                if (($withgroups && $brick['g']) || $a) {
+                    $text .= ',' . ($withgroups ? $brick['g'] : 0);
+                    if ($a) {
+                        $text .= ",{$a}";
+                    }
+                }
+            }
+            return $text;
+        }, $this->bricks));
     }
 
     /**
@@ -367,6 +393,72 @@ class model3d {
     }
 
     /**
+     * Local-to-world translation for a placed brick.
+     *
+     * Connector parts are centred in X/Z; ordinary parts use the minimum corner.
+     *
+     * @param array $brick
+     * @param \stdClass $type
+     * @return array [orientation matrix, translation]
+     */
+    public static function placement_transform(array $brick, \stdClass $type): array {
+        $o = (int) ($brick['o'] ?? 0);
+        $m = self::orientation_matrix($o);
+        $ext = self::brick_extents(['type' => $brick['type'], 'o' => $o], $type);
+        $min = self::rotated_min(
+            (int) $type->width * self::STUD_PITCH,
+            (int) $type->depth * self::STUD_PITCH,
+            (int) $type->height * self::PLATE_HEIGHT,
+            $o
+        );
+        if (connectors::is_centered($type)) {
+            $kx = (int) floor($ext[0] / (2 * self::STUD_PITCH));
+            $kz = (int) floor($ext[2] / (2 * self::STUD_PITCH));
+            $x0 = ($brick['x'] - $kx) * self::STUD_PITCH;
+            $z0 = ($brick['z'] - $kz) * self::STUD_PITCH;
+        } else {
+            $x0 = $brick['x'] * self::STUD_PITCH;
+            $z0 = $brick['z'] * self::STUD_PITCH;
+        }
+        $x0 += (int) ($brick['dx'] ?? 0);
+        $z0 += (int) ($brick['dz'] ?? 0);
+        $y0 = $brick['y'] * self::PLATE_HEIGHT + (int) ($brick['dy'] ?? 0);
+        $t = [$x0 - $min[0], $y0 - $min[1], $z0 - $min[2]];
+        $spin = (int) ($brick['a'] ?? 0);
+        if ($spin) {
+            $pivot = [0.0, (int) $type->height * self::PLATE_HEIGHT / 2, 0.0];
+            foreach (connectors::ports_for_type($type) as $port) {
+                if (($port['kind'] ?? '') === 'gear') {
+                    $pivot = [(float) $port['point'][0], (float) $port['point'][1], (float) $port['point'][2]];
+                    break;
+                }
+            }
+            $rad = $spin / 100.0 * M_PI / 180.0;
+            $c = cos($rad);
+            $s = sin($rad);
+            $rz = [$c, -$s, 0.0, $s, $c, 0.0, 0.0, 0.0, 1.0];
+            $newm = self::matrix_mul($m, $rz);
+            $mp = [
+                $m[0] * $pivot[0] + $m[1] * $pivot[1] + $m[2] * $pivot[2],
+                $m[3] * $pivot[0] + $m[4] * $pivot[1] + $m[5] * $pivot[2],
+                $m[6] * $pivot[0] + $m[7] * $pivot[1] + $m[8] * $pivot[2],
+            ];
+            $mnp = [
+                $newm[0] * $pivot[0] + $newm[1] * $pivot[1] + $newm[2] * $pivot[2],
+                $newm[3] * $pivot[0] + $newm[4] * $pivot[1] + $newm[5] * $pivot[2],
+                $newm[6] * $pivot[0] + $newm[7] * $pivot[1] + $newm[8] * $pivot[2],
+            ];
+            $t = [
+                $t[0] + $mp[0] - $mnp[0],
+                $t[1] + $mp[1] - $mnp[1],
+                $t[2] + $mp[2] - $mnp[2],
+            ];
+            $m = $newm;
+        }
+        return [$m, $t];
+    }
+
+    /**
      * World AABB of a brick.
      *
      * @param array $brick
@@ -375,9 +467,18 @@ class model3d {
      */
     protected static function aabb(array $brick, \stdClass $type): array {
         [$w, $h, $d] = self::extents($brick, $type);
-        $x0 = $brick['x'] * self::STUD_PITCH;
-        $y0 = $brick['y'] * self::PLATE_HEIGHT;
-        $z0 = $brick['z'] * self::STUD_PITCH;
+        if (connectors::is_centered($type)) {
+            $kx = (int) floor($w / (2 * self::STUD_PITCH));
+            $kz = (int) floor($d / (2 * self::STUD_PITCH));
+            $x0 = ($brick['x'] - $kx) * self::STUD_PITCH;
+            $z0 = ($brick['z'] - $kz) * self::STUD_PITCH;
+        } else {
+            $x0 = $brick['x'] * self::STUD_PITCH;
+            $z0 = $brick['z'] * self::STUD_PITCH;
+        }
+        $x0 += (int) ($brick['dx'] ?? 0);
+        $z0 += (int) ($brick['dz'] ?? 0);
+        $y0 = $brick['y'] * self::PLATE_HEIGHT + (int) ($brick['dy'] ?? 0);
         return [$x0, $x0 + $w, $y0, $y0 + $h, $z0, $z0 + $d];
     }
 
@@ -415,15 +516,12 @@ class model3d {
                 $reason = self::REJECT_TYPE;
             } else {
                 $norm['o'] = self::normalise_orientation((int) $brick['o'], $type);
-                [$w, $h, $d] = self::extents($norm, $type);
-                $x0 = $norm['x'] * self::STUD_PITCH;
-                $y0 = $norm['y'] * self::PLATE_HEIGHT;
-                $z0 = $norm['z'] * self::STUD_PITCH;
+                $box = self::aabb($norm, $type);
                 if (
-                    $norm['x'] < 0 || $norm['z'] < 0 || $norm['y'] < 0
-                        || $x0 + $w > $width * self::STUD_PITCH + 0.001
-                        || $z0 + $d > $depth * self::STUD_PITCH + 0.001
-                        || $y0 + $h > $maxheight * self::PLATE_HEIGHT + 0.001
+                    $box[0] < -0.001 || $box[4] < -0.001 || $box[2] < -0.001
+                        || $box[1] > $width * self::STUD_PITCH + 0.001
+                        || $box[5] > $depth * self::STUD_PITCH + 0.001
+                        || $box[3] > $maxheight * self::PLATE_HEIGHT + 0.001
                 ) {
                     $reason = self::REJECT_BOUNDS;
                 } else if ($this->overlaps($norm, $type, $placed, $types)) {
@@ -465,7 +563,7 @@ class model3d {
             $overlap = $a[0] < $b[1] - 0.001 && $b[0] < $a[1] - 0.001
                 && $a[2] < $b[3] - 0.001 && $b[2] < $a[3] - 0.001
                 && $a[4] < $b[5] - 0.001 && $b[4] < $a[5] - 0.001;
-            if ($overlap) {
+            if ($overlap && !connectors::allows_overlap($brick, $type, $other, $otype)) {
                 return true;
             }
         }
@@ -509,7 +607,7 @@ class model3d {
                 if (isset($supported[$i])) {
                     continue;
                 }
-                if ($brick['y'] === 0) {
+                if (self::aabb($brick, $types[$brick['type']])[2] <= 0.001) {
                     $supported[$i] = true;
                     $changed = true;
                     continue;
@@ -518,7 +616,10 @@ class model3d {
                     if (!isset($supported[$j])) {
                         continue;
                     }
-                    if (self::rests_on($other, $types[$other['type']], $brick, $types[$brick['type']])) {
+                    if (
+                        self::rests_on($other, $types[$other['type']], $brick, $types[$brick['type']])
+                            || connectors::supports_connection($other, $types[$other['type']], $brick, $types[$brick['type']])
+                    ) {
                         $supported[$i] = true;
                         $changed = true;
                         break;
@@ -539,15 +640,102 @@ class model3d {
     }
 
     /**
+     * Local rotations that leave a part looking the same.
+     *
+     * @param \stdClass $type
+     * @return array[]
+     */
+    protected static function local_symmetry_group(\stdClass $type): array {
+        $ports = connectors::ports_for_type($type);
+        $name = (string) ($type->name ?? '');
+        $hasgear = false;
+        $hastyre = false;
+        $hasaxlemale = false;
+        $hasaxlefemale = false;
+        foreach ($ports as $port) {
+            if ($port['kind'] === 'gear') {
+                $hasgear = true;
+            } else if ($port['kind'] === 'tyre') {
+                $hastyre = true;
+            } else if ($port['kind'] === 'axle') {
+                if ($port['role'] === 'male') {
+                    $hasaxlemale = true;
+                } else {
+                    $hasaxlefemale = true;
+                }
+            }
+        }
+        $identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        if ($hasaxlemale) {
+            $plain = preg_match('/\bAxle\b/i', $name)
+                && !preg_match('/\b(Stop|Joints?|Notched|Threaded|Limit|CV|Wobble|Pin)\b/i', $name);
+            if (!$plain) {
+                return [];
+            }
+            $x = self::axis_matrix('X', 1);
+            $x2 = self::matrix_mul($x, $x);
+            $x3 = self::matrix_mul($x2, $x);
+            $y = self::axis_matrix('Y', 1);
+            $y180 = self::matrix_mul($y, $y);
+            $group = [$identity, $x, $x2, $x3];
+            foreach ([$identity, $x, $x2, $x3] as $rotation) {
+                $group[] = self::matrix_mul($y180, $rotation);
+            }
+            return $group;
+        }
+        $iswheellike = preg_match('/^(Wheel|Rim|Tyre|Tire)\b/i', $name);
+        if ($hastyre || $hasgear || $iswheellike) {
+            return [];
+        }
+        if (!$ports || $hasaxlefemale) {
+            $period = max(1, min(4, (int) ($type->period ?? 4)));
+            if ($period >= 4) {
+                return [];
+            }
+            $y = self::axis_matrix('Y', 1);
+            $y2 = self::matrix_mul($y, $y);
+            if ($period === 1) {
+                $y3 = self::matrix_mul($y2, $y);
+                return [$identity, $y, $y2, $y3];
+            }
+            return [$identity, $y2];
+        }
+        return [];
+    }
+
+    /**
+     * Canonical orientation within a part's local symmetry group.
+     *
+     * @param int $o
+     * @param array[] $group
+     * @return int
+     */
+    protected static function canonical_orientation(int $o, array $group): int {
+        if (!$group) {
+            return $o;
+        }
+        $m = self::orientation_matrix($o);
+        $best = $o;
+        foreach ($group as $symmetry) {
+            $index = self::orientation_index(self::matrix_mul($m, $symmetry));
+            if ($index !== null && $index < $best) {
+                $best = $index;
+            }
+        }
+        return $best;
+    }
+
+    /**
      * Match this model with an answer.
      *
      * @param model3d $answer
      * @param bool $anywhere
      * @param bool $gravity
+     * @param \stdClass[] $types typeno => type, for symmetry-aware orientation matching.
      * @return array [response index => answer index].
      */
-    public function match(model3d $answer, bool $anywhere, bool $gravity): array {
-        return $this->match_with_offset($answer, $anywhere, $gravity)[0];
+    public function match(model3d $answer, bool $anywhere, bool $gravity, array $types = []): array {
+        return $this->match_with_offset($answer, $anywhere, $gravity, $types)[0];
     }
 
     /**
@@ -556,9 +744,10 @@ class model3d {
      * @param model3d $answer
      * @param bool $anywhere
      * @param bool $gravity
+     * @param \stdClass[] $types typeno => type, for symmetry-aware orientation matching.
      * @return array [matches, dx, dy, dz]
      */
-    public function match_with_offset(model3d $answer, bool $anywhere, bool $gravity): array {
+    public function match_with_offset(model3d $answer, bool $anywhere, bool $gravity, array $types = []): array {
         $offsets = ['0,0,0' => [0, 0, 0]];
         if ($anywhere) {
             foreach ($this->bricks as $brick) {
@@ -573,19 +762,44 @@ class model3d {
                 }
             }
         }
+        $groups = [];
+        $canonical = function (array $brick) use ($types, &$groups): int {
+            $type = $types[$brick['type']] ?? null;
+            if (!$type) {
+                return (int) $brick['o'];
+            }
+            if (!array_key_exists($brick['type'], $groups)) {
+                $groups[$brick['type']] = self::local_symmetry_group($type);
+            }
+            return self::canonical_orientation((int) $brick['o'], $groups[$brick['type']]);
+        };
+        $basekey = fn($brick, $dx = 0, $dy = 0, $dz = 0) => $brick['type'] . ':'
+            . ($brick['x'] + $dx) . ',' . ($brick['y'] + $dy) . ',' . ($brick['z'] + $dz) . ','
+            . $canonical($brick) . ',' . ($brick['a'] ?? 0);
         $answerindex = [];
         foreach ($answer->bricks as $i => $brick) {
-            $key = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
-            $answerindex[$key] = $i;
+            $answerindex[$basekey($brick)][] = $i;
         }
         $best = [[], 0, 0, 0];
         foreach ($offsets as [$dx, $dy, $dz]) {
             $matches = [];
+            $used = [];
             foreach ($this->bricks as $i => $brick) {
-                $key = $brick['type'] . ':' . ($brick['x'] + $dx) . ',' . ($brick['y'] + $dy) . ','
-                    . ($brick['z'] + $dz) . ',' . $brick['o'];
-                if (isset($answerindex[$key])) {
-                    $matches[$i] = $answerindex[$key];
+                $key = $basekey($brick, $dx, $dy, $dz);
+                foreach ($answerindex[$key] ?? [] as $ai) {
+                    if (isset($used[$ai])) {
+                        continue;
+                    }
+                    $abrick = $answer->bricks[$ai];
+                    if (
+                        abs($brick['dx'] - $abrick['dx']) <= self::MATCH_OFFSET_TOLERANCE
+                            && abs($brick['dy'] - $abrick['dy']) <= self::MATCH_OFFSET_TOLERANCE
+                            && abs($brick['dz'] - $abrick['dz']) <= self::MATCH_OFFSET_TOLERANCE
+                    ) {
+                        $matches[$i] = $ai;
+                        $used[$ai] = true;
+                        break;
+                    }
                 }
             }
             if (count($matches) > count($best[0])) {

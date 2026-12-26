@@ -184,7 +184,8 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             [$matches] = $model->match_with_offset(
                 $question->get_answer3d(),
                 $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
-                (bool) $question->gravity
+                (bool) $question->gravity,
+                $question->bricks3
             );
         }
         $picture = $this->get_picture($qa);
@@ -392,6 +393,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 'depth' => (int) $type->depth,
                 'height' => (int) $type->height,
                 'period' => (int) $type->period,
+                'connectors' => \qtype_brickbuild\connectors::ports_for_type($type),
                 'geometryurl' => $this->get_geometry_url($question, $qa, (int) $typeno),
             ];
         }
@@ -469,13 +471,22 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
         [$matches, $dx, $dy, $dz] = $model->match_with_offset(
             $question->get_answer3d(),
             $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
-            (bool) $question->gravity
+            (bool) $question->gravity,
+            $question->bricks3
         );
         $right = [];
         $bricks = $model->get_bricks();
         foreach (array_keys($matches) as $i) {
             $brick = $bricks[$i];
-            $right[] = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
+            $text = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
+            $a = (int) ($brick['a'] ?? 0);
+            if ($brick['dx'] || $brick['dy'] || $brick['dz'] || $a) {
+                $text .= ",{$brick['dx']},{$brick['dy']},{$brick['dz']},0";
+                if ($a) {
+                    $text .= ",{$a}";
+                }
+            }
+            $right[] = $text;
         }
         $next = null;
         $found = array_flip($matches);
@@ -487,6 +498,10 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                     'y' => $brick['y'] - $dy,
                     'z' => $brick['z'] - $dz,
                     'o' => $brick['o'],
+                    'dx' => $brick['dx'],
+                    'dy' => $brick['dy'],
+                    'dz' => $brick['dz'],
+                    'a' => $brick['a'] ?? 0,
                 ];
                 break;
             }

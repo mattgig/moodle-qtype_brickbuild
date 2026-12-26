@@ -528,19 +528,24 @@
 /* 3D teacher brick picker */
 .brickbuild3d-picker{padding:10px;border:1px solid #cfd8dc;border-radius:8px;background:#f7f9fa}
 .brickbuild3d-picker-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+.brickbuild3d-picker-msg{font-size:12px;color:#546e7a}
+.brickbuild3d-picker-msg:empty{display:none}
 .brickbuild3d-tray-heading{margin:6px 0;font-weight:700;font-size:13px;color:#37474f}
-.brickbuild3d-tray-editor{display:flex;flex-wrap:wrap;gap:8px}
-.brickbuild3d-type-card{display:flex;align-items:center;gap:8px;width:260px;max-width:100%;padding:6px;border:1px solid #cfd8dc;border-radius:8px;background:#fff}
-.brickbuild3d-card-thumb{display:flex;align-items:center;justify-content:center;width:70px;height:54px;flex:0 0 70px;background:#f2f5f7;border-radius:4px;overflow:hidden}
-.brickbuild3d-card-thumb .brickbuild3d-svg{width:100%;height:auto;max-height:54px}
+.brickbuild3d-tray-editor{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.brickbuild3d-type-card{display:grid;grid-template-columns:128px minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"thumb info" "thumb actions";align-items:start;gap:6px 10px;width:auto;max-width:none;padding:10px;border:1px solid #cfd8dc;border-radius:10px;background:#fff}
+.brickbuild3d-card-thumb{grid-area:thumb;display:flex;align-items:center;justify-content:center;align-self:center;width:128px;height:96px;background:#f2f5f7;border-radius:6px;overflow:hidden}
+.brickbuild3d-card-thumb .brickbuild3d-svg{width:100%;height:auto;max-height:96px}
 .brickbuild3d-thumb-loading,.brickbuild3d-thumb-error{font-size:11px;color:#78909c;padding:2px;text-align:center}
 .brickbuild3d-thumb-error{color:#c62828}
-.brickbuild3d-card-info{flex:1 1 auto;min-width:0}
-.brickbuild3d-card-name{font-weight:600;font-size:12px;line-height:1.2;overflow-wrap:anywhere}
-.brickbuild3d-swatch-btn{width:18px;height:18px;padding:0;border:1px solid rgba(0,0,0,.3);border-radius:4px;cursor:pointer;flex:0 0 18px}
-.brickbuild3d-card-limit{display:flex;flex-direction:column;font-size:10px;color:#607d8b;align-items:center}
-.brickbuild3d-card-limit input{width:44px;padding:2px 4px;border:1px solid #b0bec5;border-radius:4px;text-align:center}
-.brickbuild3d-card-remove{padding:4px 6px;font-size:11px;border:1px solid #cfd8dc;border-radius:4px;background:#fff;color:#c62828;cursor:pointer}
+.brickbuild3d-card-info{grid-area:info;min-width:0}
+.brickbuild3d-card-name{font-weight:600;font-size:13px;line-height:1.25;overflow-wrap:anywhere}
+.brickbuild3d-card-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px}
+.brickbuild3d-swatch-btn{width:14px;height:14px;padding:0;border:1px solid rgba(0,0,0,.3);border-radius:3px;cursor:pointer;flex:0 0 14px}
+.brickbuild3d-card-part{font-size:10px;color:#78909c;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.brickbuild3d-card-actions{grid-area:actions;display:flex;align-items:center;flex-wrap:wrap;gap:6px;align-self:end}
+.brickbuild3d-card-limit{display:flex;flex-direction:row;align-items:center;gap:4px;font-size:11px;color:#607d8b}
+.brickbuild3d-card-limit input{width:42px;padding:3px 4px;border:1px solid #b0bec5;border-radius:4px;text-align:center}
+.brickbuild3d-card-remove{padding:3px 7px;font-size:11px;line-height:1.2;border:1px solid #cfd8dc;border-radius:4px;background:#fff;color:#c62828;cursor:pointer;margin-left:auto}
 .brickbuild3d-card-error{color:#c62828;font-size:11px}
 .brickbuild3d-card-error:empty{display:none}
 .brickbuild3d-empty{color:#607d8b;font-size:12px;margin:4px 0}
@@ -561,21 +566,27 @@
 .brickbuild3d-tile-thumb{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:4/3;background:#f2f5f7;border-radius:4px;overflow:hidden}
 .brickbuild3d-tile-thumb .brickbuild3d-svg{width:100%;height:auto;max-height:100%}
 .brickbuild3d-tile-label{font-size:11px;line-height:1.15;text-align:center;overflow-wrap:anywhere}
-.brickbuild3d-gallery-custom{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:8px;border-top:1px solid #eceff1;margin-top:6px}
-.brickbuild3d-gallery-custom input{padding:6px 8px;border:1px solid #b0bec5;border-radius:6px;font:inherit;flex:1 1 160px}
 .brickbuild3d-gallery-msg{font-size:12px;color:#546e7a}
+.brickbuild3d-gallery-msg:empty{display:none}
+.brickbuild3d-external-section{margin:8px 0;padding:8px;border:1px solid #cfd8dc;border-radius:8px;background:#f7f9fa}
+.brickbuild3d-external-heading{font-weight:600;font-size:13px;color:#37474f;margin-bottom:4px}
+.brickbuild3d-external-empty{font-size:12px;color:#607d8b;margin:4px 0}
+.brickbuild3d-tile-partnumber{display:block;font-size:9px;line-height:1.1;color:#78909c;margin-top:2px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .brickbuild3d-palette-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:6px;overflow:auto;padding:4px 2px}
 .brickbuild3d-palette-swatch{width:100%;aspect-ratio:1;border:1px solid rgba(0,0,0,.3);border-radius:6px;cursor:pointer;padding:0}
 .brickbuild3d-palette-swatch:hover{outline:2px solid #ff9800;outline-offset:1px}
 @media(max-width:650px){
-  .brickbuild3d-type-card{width:100%}
+  .brickbuild3d-type-card{grid-template-columns:96px minmax(0,1fr)}
+  .brickbuild3d-card-thumb{width:96px;height:72px}
+  .brickbuild3d-card-thumb .brickbuild3d-svg{max-height:72px}
   .brickbuild3d-gallery-modal{inset:2%}
   .brickbuild3d-palette-modal{width:96vw;max-height:88vh}
 }
 
 .brickbuild3d-guide{margin:6px 0;font-size:12px;color:#546e7a}
 
-.brickbuild3d-card-colour{display:inline-flex;align-items:center;gap:4px;margin-top:3px;padding:2px 4px;border:1px solid #cfd8dc;border-radius:4px;background:#f7f9fa;font-size:11px;color:#546e7a;cursor:pointer;text-align:left}
+.brickbuild3d-card-colour{display:inline-flex;align-items:center;gap:4px;margin:0;padding:2px 6px;border:1px solid #cfd8dc;border-radius:999px;background:#f7f9fa;font:inherit;font-size:11px;line-height:1.2;color:#37474f;cursor:pointer;text-align:left;max-width:100%}
+.brickbuild3d-card-colour-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px}
 .brickbuild3d-card-colour:hover{border-color:#ff9800;color:#1b2a34}
 
 .brickbuild3d-stage-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center;color:#546e7a;background:rgba(223,233,240,.7);pointer-events:none}
@@ -587,6 +598,8 @@
 .brickbuild3d-ctrl:hover:not(:disabled){background:#eceff1}
 .brickbuild3d-ctrl:disabled{opacity:.4;cursor:default}
 .brickbuild3d-ctrl.primary{background:#ffb300;border-color:transparent;font-weight:700}
+.brickbuild3d-toggle{display:inline-flex;align-items:center;gap:4px;padding:5px 9px;border:1px solid #90a4ae;border-radius:5px;background:#fff;color:#1b2a34;font:inherit;cursor:pointer;user-select:none}
+.brickbuild3d-toggle input{margin:0}
 [data-region="brickbuild3d-modelpreview"]{width:100%;max-width:none}
 .brickbuild3d-preview{width:100%}
 .brickbuild3d-preview .brickbuild3d-stage{height:clamp(380px,62vh,680px);max-height:72vh}
@@ -603,3 +616,42 @@
 /* Avoid flashing the SVG fallback before the WebGL viewer starts. */
 .jsenabled .brickbuild3d-picture-viewer [data-region="fallback"]{display:none}
 .jsenabled .brickbuild3d-picture-viewer.brickbuild3d-fallback [data-region="fallback"]{display:flex}
+
+.brickbuild3d-thumb-img{display:block;width:100%;height:100%;object-fit:contain}
+.brickbuild3d-card-thumb .brickbuild3d-thumb-svg,.brickbuild3d-tile-thumb .brickbuild3d-thumb-svg{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+
+/* Compact grouped 3D builder toolbar */
+.brickbuild3d-controls{align-items:center}
+.brickbuild3d-menu{position:relative}
+.brickbuild3d-menu>summary{list-style:none;display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border:1px solid #90a4ae;border-radius:5px;background:#fff;color:#1b2a34;font:inherit;cursor:pointer;user-select:none}
+.brickbuild3d-menu>summary::-webkit-details-marker{display:none}
+.brickbuild3d-menu>summary::after{content:'\25BE';font-size:10px;opacity:.8}
+.brickbuild3d-menu>summary:hover{background:#eceff1}
+.brickbuild3d-menu[open]>summary{background:#ffb300;border-color:transparent;font-weight:700}
+.brickbuild3d-menu-pop{position:absolute;top:calc(100% + 5px);left:0;z-index:30;display:grid;grid-template-columns:1fr 1fr;gap:4px;min-width:270px;padding:6px;background:#fff;border:1px solid #90a4ae;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.brickbuild3d-menu-pop .brickbuild3d-ctrl{width:100%;justify-content:space-between;background:#f7f9fa}
+.brickbuild3d-menu-pop .brickbuild3d-ctrl:hover:not(:disabled){background:#e3ebef}
+.brickbuild3d-menu-sep{grid-column:1 / -1;height:1px;margin:2px 0;background:#cfd8dc}
+.brickbuild3d-menu-pop kbd{font:inherit;font-size:10px;color:#607d8b;background:#eceff1;border-radius:3px;padding:1px 4px;margin-left:8px}
+.brickbuild3d-ctrl kbd{font:inherit;font-size:10px;color:#607d8b;background:#eceff1;border-radius:3px;padding:1px 4px;margin-left:4px}
+
+.brickbuild3d-tray-thumb{display:block;width:48px;height:36px;object-fit:contain;background:#f2f5f7;border-radius:4px;flex:0 0 48px}
+.brickbuild3d-tray-brick{align-items:center}
+
+.brickbuild3d-card-thumb .brickbuild3d-thumb-loading,.brickbuild3d-tile-thumb .brickbuild3d-thumb-loading{font-size:18px;color:#90a4ae}
+.brickbuild3d-picker-bar .btn:focus-visible{outline:3px solid #0f6cbf;outline-offset:2px}
+@media (forced-colors: active){
+  .brickbuild3d-picker-bar .btn:focus-visible{outline-color:Highlight}
+}
+
+.brickbuild3d-a11y{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.brickbuild3d-controls:focus-within,.brickbuild3d-tray:focus-within{outline:none}
+.brickbuild3d-ctrl:focus-visible,.brickbuild3d-toggle input:focus-visible,.brickbuild3d-tray-brick:focus-visible,.brickbuild3d-gallery-tile:focus-visible,.brickbuild3d-palette-swatch:focus-visible,.brickbuild3d-card-colour:focus-visible,.brickbuild3d-card-remove:focus-visible,.brickbuild3d-card-limit input:focus-visible,.brickbuild3d-gallery-search:focus-visible,.brickbuild3d-add-btn:focus-visible,.brickbuild3d-build-btn:focus-visible,.brickbuild3d-toggle:focus-within{outline:3px solid #0f6cbf;outline-offset:2px}
+.brickbuild3d-gallery-modal:focus,.brickbuild3d-palette-modal:focus,.brickbuild3d-stage:focus{outline:none}
+.brickbuild3d-stage:focus-visible{outline:3px solid #0f6cbf;outline-offset:2px}
+.brickbuild3d-menu>summary:focus-visible{outline:3px solid #0f6cbf;outline-offset:2px}
+.brickbuild3d-gallery-modal,.brickbuild3d-palette-modal{border-color:#263238}
+@media (forced-colors: active){
+  .brickbuild3d-ctrl:focus-visible,.brickbuild3d-toggle:focus-within,.brickbuild3d-tray-brick:focus-visible,.brickbuild3d-gallery-tile:focus-visible,.brickbuild3d-palette-swatch:focus-visible,.brickbuild3d-card-colour:focus-visible,.brickbuild3d-card-remove:focus-visible,.brickbuild3d-card-limit input:focus-visible,.brickbuild3d-gallery-search:focus-visible,.brickbuild3d-add-btn:focus-visible,.brickbuild3d-build-btn:focus-visible,.brickbuild3d-stage:focus-visible,.brickbuild3d-menu>summary:focus-visible{outline-color:Highlight}
+  .brickbuild3d-tray-brick[aria-pressed="true"],.brickbuild3d-gallery-tile.added{border-color:Highlight}
+}

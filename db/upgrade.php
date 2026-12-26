@@ -139,5 +139,175 @@ function xmldb_qtype_brickbuild_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122402, 'qtype', 'brickbuild');
     }
 
+    if ($oldversion < 2026122403) {
+        // WebGL picker thumbnails and cached part geometry.
+        upgrade_plugin_savepoint(true, 2026122403, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122404) {
+        // Connector metadata and legal-overlap exceptions for axles, wheels and Technic holes.
+        upgrade_plugin_savepoint(true, 2026122404, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122405) {
+        // Centre connector parts on the grid so axles and wheel sockets align with holes.
+        upgrade_plugin_savepoint(true, 2026122405, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122406) {
+        // Connector snapping with small sub-grid offsets.
+        upgrade_plugin_savepoint(true, 2026122406, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122407) {
+        // Temporary multi-selection and permanent brick groups.
+        upgrade_plugin_savepoint(true, 2026122407, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122408) {
+        // Compact grouped builder toolbar and six-direction shifting.
+        upgrade_plugin_savepoint(true, 2026122408, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122409) {
+        // Show brick thumbnails in the builder tray.
+        upgrade_plugin_savepoint(true, 2026122409, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122410) {
+        // Load picker thumbnails independently so one slow part does not block others.
+        upgrade_plugin_savepoint(true, 2026122410, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122411) {
+        // Bundled geometry for the curated picker catalog.
+        upgrade_plugin_savepoint(true, 2026122411, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122412) {
+        // Fix picker AJAX queue and canvas resize loop.
+        upgrade_plugin_savepoint(true, 2026122412, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122413) {
+        // Allow temporary vertical shifting of selected groups.
+        upgrade_plugin_savepoint(true, 2026122413, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122414) {
+        // Keep connector orientations, allow rim/tyre insertion and pan the 3D view.
+        upgrade_plugin_savepoint(true, 2026122414, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122415) {
+        // Auto-limit 3D student tray quantities from the answer model.
+        $table = new xmldb_table('qtype_brickbuild_options');
+        $field = new xmldb_field('autolimit', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'checkpartial');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        upgrade_plugin_savepoint(true, 2026122415, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122416) {
+        // Hide all 2D-only form settings when the 3D builder is selected.
+        upgrade_plugin_savepoint(true, 2026122416, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122417) {
+        // Fix auto-limit checkbox lookup for Moodle's advcheckbox markup.
+        upgrade_plugin_savepoint(true, 2026122417, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122418) {
+        // Guard thumbnail images against invalid cached image values.
+        upgrade_plugin_savepoint(true, 2026122418, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122419) {
+        // Allow deleting a picked-up brick and re-enable connector auto-alignment when moving.
+        upgrade_plugin_savepoint(true, 2026122419, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122420) {
+        // Snap connector part footprints to the stud grid so they align with other bricks.
+        upgrade_plugin_savepoint(true, 2026122420, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122421) {
+        // Match builder connector tolerances to server validation.
+        upgrade_plugin_savepoint(true, 2026122421, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122422) {
+        // Redesign the teacher tray cards with larger part previews and condensed details.
+        upgrade_plugin_savepoint(true, 2026122422, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122423) {
+        // Declare the autolimit property on the question class for PHP 8.2+.
+        upgrade_plugin_savepoint(true, 2026122423, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122424) {
+        // Free connector snapping, connected-component moves and gear meshing.
+        upgrade_plugin_savepoint(true, 2026122424, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122425) {
+        // Explicit Snap action for two selected parts.
+        upgrade_plugin_savepoint(true, 2026122425, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122426) {
+        // Allow tyre clearance around coaxial axles, hubs and mountings.
+        upgrade_plugin_savepoint(true, 2026122426, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122427) {
+        // Make the shared gravity setting visible and toggleable in 3D design mode.
+        upgrade_plugin_savepoint(true, 2026122427, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122428) {
+        // Axial sliding of mounted connector parts and tolerant grading of slight slides.
+        upgrade_plugin_savepoint(true, 2026122428, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122429) {
+        // Searchable external LDraw part index in the 3D picker.
+        upgrade_plugin_savepoint(true, 2026122429, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122430) {
+        // Keyboard and screen-reader accessibility for the 3D builder and picker.
+        upgrade_plugin_savepoint(true, 2026122430, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122431) {
+        // Combined name and number search with a broader parts index.
+        upgrade_plugin_savepoint(true, 2026122431, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122432) {
+        // Generalised wheel, tyre, axle and Technic-hole connector metadata for external parts.
+        upgrade_plugin_savepoint(true, 2026122432, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122433) {
+        // Replace the auto-limit option with a one-shot update button.
+        $table = new xmldb_table('qtype_brickbuild_options');
+        $field = new xmldb_field('autolimit', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0', 'checkpartial');
+        if ($dbman->field_exists($table, $field)) {
+            $dbman->drop_field($table, $field);
+        }
+        upgrade_plugin_savepoint(true, 2026122433, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122434) {
+        // Grade symmetry-equivalent orientations consistently.
+        upgrade_plugin_savepoint(true, 2026122434, 'qtype', 'brickbuild');
+    }
+
     return true;
 }

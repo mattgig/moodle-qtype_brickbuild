@@ -402,8 +402,16 @@ class qtype_brickbuild extends question_type {
         [, $rejected] = $model->clean($types, $width, $depth, $maxheight, $gravity);
         if ($rejected) {
             [$brick, $reason] = $rejected[0];
+            $a = (int) ($brick['a'] ?? 0);
+            $text = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
+            if ($brick['dx'] || $brick['dy'] || $brick['dz'] || $a) {
+                $text .= ",{$brick['dx']},{$brick['dy']},{$brick['dz']},0";
+                if ($a) {
+                    $text .= ",{$a}";
+                }
+            }
             return get_string('errormodel' . $reason, 'qtype_brickbuild', (object) [
-                'brick' => "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}",
+                'brick' => $text,
                 'type' => $brick['type'],
             ]);
         }

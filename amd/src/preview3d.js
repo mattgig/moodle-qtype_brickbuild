@@ -24,7 +24,7 @@
  */
 
 import Ajax from 'core/ajax';
-import {attach} from 'qtype_brickbuild/builder3d';
+import {attach, renderThumbnail} from 'qtype_brickbuild/builder3d';
 
 const DELAY = 350;
 const MODEL = '[data-region="brickbuild3d-modelpreview"]';
@@ -59,6 +59,11 @@ const CATALOG = {
     ],
     'Wheels': [
         ['6014b', 'Wheel rim 12 \u00D7 11'], ['6015', 'Tyre 12 \u00D7 11'], ['3641', 'Tyre 6 \u00D7 8'],
+    ],
+    'Technic & Axles': [
+        ['3705', 'Technic Axle 4'], ['32073', 'Technic Axle 5'], ['3706', 'Technic Axle 6'],
+        ['3700', 'Technic Brick 1 \u00D7 2 with Hole'], ['3701', 'Technic Brick 1 \u00D7 4 with Holes'],
+        ['3894', 'Technic Brick 1 \u00D7 6 with Holes'],
     ],
 };
 
@@ -107,43 +112,132 @@ export const init = (contextId) => {
     const colours = JSON.parse(picker.dataset.colours || '{}');
     const previewColour = colours['71'] ? '71' : (colours['15'] ? '15' : (Object.keys(colours)[0] || '0'));
     let types = parseTypes(hidden?.value);
+
+    const countAnswerTypes = () => {
+        const counts = new Map();
+        (answerField?.value || '').split(';').forEach((part) => {
+            const match = part.trim().match(/^(\d+)\s*:/);
+            if (!match) {
+                return;
+            }
+            const typeno = Number(match[1]);
+            counts.set(typeno, (counts.get(typeno) || 0) + 1);
+        });
+        return counts;
+    };
     let timer = null;
     let latest = 0;
     let builder = null;
 
     const colourInfo = (code) => colours[String(code)] || {name: 'Colour ' + code, hex: '#999999'};
 
-    // Thumbnail loading, batched and cached.
+    // Thumbnail loading, batched, cached in memory and localStorage, rendered with WebGL.
+    const version = picker.dataset.version || '0';
+    const storagePrefix = `brickbuild3d:${version}:thumb:`;
     const thumbCache = new Map();
     const pendingThumbs = new Map();
     let thumbTimer = null;
-    const flushThumbs = () => {
-        thumbTimer = null;
-        const entries = [...pendingThumbs.values()].slice(0, 60);
-        if (!entries.length) {
+    let thumbActive = 0;
+    const maxParallel = 4;
+    const validThumbImage = (value) => typeof value === 'string' && value.startsWith('data:image/');
+    const storedThumb = (key) => {
+        try {
+            const raw = window.localStorage.getItem(storagePrefix + key);
+            if (!raw) {
+                return null;
+            }
+            const value = JSON.parse(raw);
+            return value && validThumbImage(value.image) ? value : null;
+        } catch {
+            return null;
+        }
+    };
+    const storeThumb = (key, part) => {
+        if (!validThumbImage(part.image)) {
             return;
         }
-        entries.forEach((entry) => pendingThumbs.delete(entry.key));
-        Ajax.call([{
+        try {
+            window.localStorage.setItem(storagePrefix + key, JSON.stringify({name: part.name, image: part.image}));
+        } catch {
+            // Ignore storage quota or disabled storage.
+        }
+    };
+    const finishThumb = (entry, part) => {
+        if (pendingThumbs.get(entry.key) === entry) {
+            pendingThumbs.delete(entry.key);
+        }
+        thumbCache.set(entry.key, part);
+        storeThumb(entry.key, part);
+        entry.waiting.forEach((cb) => cb(part));
+    };
+    const partialThumb = (partnumber, colour) => ({
+        name: '',
+        error: 'Could not load the part',
+        image: '',
+        partnumber,
+        colour,
+    });
+    const finishBatch = (entries, result = null) => {
+        const bykey = new Map((result?.parts || []).map((p) => [`${p.partnumber}|${p.colour}`, p]));
+        entries.forEach((entry) => {
+            const part = bykey.get(entry.key);
+            if (!part || part.error || !part.geometry) {
+                finishThumb(entry, {
+                    ...partialThumb(entry.partnumber, entry.colour),
+                    error: part?.error || 'Could not load the part',
+                });
+                return;
+            }
+            let image = '';
+            try {
+                const geometry = JSON.parse(part.geometry);
+                image = renderThumbnail(geometry, colourInfo(entry.colour).hex, 160, 120);
+            } catch {
+                image = '';
+            }
+            if (!validThumbImage(image)) {
+                finishThumb(entry, {
+                    ...partialThumb(entry.partnumber, entry.colour),
+                    name: part.name || '',
+                    error: 'Could not draw the part',
+                });
+                return;
+            }
+            finishThumb(entry, {
+                name: part.name || entry.partnumber,
+                error: '',
+                image,
+                partnumber: entry.partnumber,
+                colour: entry.colour,
+            });
+        });
+    };
+    const sendThumbBatch = (entries) => {
+        thumbActive++;
+        Promise.resolve(Ajax.call([{
             methodname: 'qtype_brickbuild_get_parts',
-            args: {contextid: contextId, parts: entries.map((e) => ({partnumber: e.partnumber, colour: e.colour}))},
-        }])[0].then((result) => {
-            (result.parts || []).forEach((part) => {
-                const key = `${part.partnumber}|${part.colour}`;
-                thumbCache.set(key, part);
-                const waiting = entries.find((e) => e.key === key)?.waiting || [];
-                waiting.forEach((cb) => cb(part));
-            });
+            args: {
+                contextid: contextId,
+                parts: entries.map((e) => ({partnumber: e.partnumber, colour: e.colour})),
+            },
+        }])[0]).then((result) => {
+            finishBatch(entries, result);
         }).catch(() => {
-            entries.forEach((entry) => {
-                const part = {html: '', error: 'Could not load the part', name: ''};
-                thumbCache.set(entry.key, part);
-                entry.waiting.forEach((cb) => cb(part));
-            });
+            finishBatch(entries);
         }).finally(() => {
+            thumbActive--;
             if (pendingThumbs.size) {
                 flushThumbs();
             }
+        });
+    };
+    const flushThumbs = () => {
+        thumbTimer = null;
+        const slots = maxParallel - thumbActive;
+        const unsent = [...pendingThumbs.values()].filter((entry) => !entry.sent).slice(0, Math.max(0, slots));
+        unsent.forEach((entry) => {
+            entry.sent = true;
+            sendThumbBatch([entry]);
         });
     };
     const thumb = (partnumber, colour, cb) => {
@@ -152,20 +246,31 @@ export const init = (contextId) => {
             cb(thumbCache.get(key));
             return;
         }
-        if (!pendingThumbs.has(key)) {
-            pendingThumbs.set(key, {key, partnumber, colour, waiting: []});
+        const cached = storedThumb(key);
+        if (cached) {
+            thumbCache.set(key, cached);
+            cb(cached);
+            return;
         }
-        pendingThumbs.get(key).waiting.push(cb);
-        if (!thumbTimer) {
-            thumbTimer = setTimeout(flushThumbs, 20);
+        let entry = pendingThumbs.get(key);
+        if (!entry) {
+            entry = {key, partnumber, colour, waiting: [], sent: false};
+            pendingThumbs.set(key, entry);
+        }
+        entry.waiting.push(cb);
+        if (!entry.sent && !thumbTimer) {
+            thumbTimer = setTimeout(flushThumbs, 10);
         }
     };
     const renderThumb = (region, partnumber, colour) => {
         region.replaceChildren(el('span', 'brickbuild3d-thumb-loading', '\u2026'));
         thumb(partnumber, colour, (part) => {
-            if (part.html) {
+            if (validThumbImage(part.image)) {
+                const img = el('img', 'brickbuild3d-thumb-img');
+                img.src = part.image;
+                img.alt = '';
                 const holder = el('span', 'brickbuild3d-thumb-svg');
-                holder.innerHTML = part.html;
+                holder.append(img);
                 region.replaceChildren(holder);
             } else {
                 region.replaceChildren(el('span', 'brickbuild3d-thumb-error', part.error || '?'));
@@ -185,9 +290,47 @@ export const init = (contextId) => {
         modelRegion.scrollIntoView({behavior: 'smooth', block: 'center'});
         modelRegion.focus?.();
     });
+    const syncBtn = el('button', 'btn btn-secondary brickbuild3d-sync-btn', 'Update counts from model');
+    syncBtn.type = 'button';
+    syncBtn.title = 'Set each brick limit to how many the answer model uses and remove unused brick types';
+    const pickerMsg = el('span', 'brickbuild3d-picker-msg');
+    pickerMsg.setAttribute('role', 'status');
+    pickerMsg.setAttribute('aria-live', 'polite');
     const trayHeading = el('div', 'brickbuild3d-tray-heading', 'Bricks for the student tray');
-    toolbar.append(addBtn, buildBtn);
+    toolbar.append(addBtn, buildBtn, syncBtn, pickerMsg);
     picker.replaceChildren(toolbar, trayHeading, trayEditor);
+
+    const persistTypes = () => {
+        if (hidden) {
+            hidden.value = JSON.stringify(types);
+        }
+    };
+
+    const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), '
+        + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const trapFocus = (container, e) => {
+        if (e.key !== 'Tab') {
+            return;
+        }
+        const items = [...container.querySelectorAll(focusableSelector)].filter((node) => (
+            node.getClientRects().length > 0 && window.getComputedStyle(node).visibility !== 'hidden'
+        ));
+        if (!items.length) {
+            e.preventDefault();
+            container.focus();
+            return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const activeInside = container.contains(document.activeElement);
+        if (e.shiftKey && (document.activeElement === first || !activeInside)) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !activeInside)) {
+            e.preventDefault();
+            first.focus();
+        }
+    };
 
     // Keep dialogs inside the available main content area, clear of Moodle drawers/sidebars.
     const positionModal = (node, compact = false) => {
@@ -232,10 +375,20 @@ export const init = (contextId) => {
     let palette = null;
     let paletteCallback = null;
     const closePalette = () => {
-        if (palette) {
-            palette.hidden = true;
+        if (!palette || palette.hidden) {
+            return;
         }
+        palette.hidden = true;
         paletteCallback = null;
+        const target = palette._returnFocus;
+        palette._returnFocus = null;
+        if (target && target.isConnected) {
+            target.focus({preventScroll: true});
+        } else if (gallery && !gallery.hidden) {
+            gallery._search?.focus({preventScroll: true});
+        } else {
+            addBtn.focus({preventScroll: true});
+        }
     };
     const openPalette = (title, callback) => {
         paletteCallback = callback;
@@ -243,21 +396,27 @@ export const init = (contextId) => {
             palette = el('div', 'brickbuild3d-palette-modal');
             palette.setAttribute('role', 'dialog');
             palette.setAttribute('aria-modal', 'true');
+            palette.tabIndex = -1;
             const bar = el('div', 'brickbuild3d-modal-bar');
             palette._title = el('strong', '', 'Choose an official LDraw colour');
+            palette._title.id = 'brickbuild3d-palette-title';
+            palette.setAttribute('aria-labelledby', palette._title.id);
             bar.append(palette._title);
             const close = el('button', 'btn btn-secondary', 'Close');
             close.type = 'button';
             close.addEventListener('click', closePalette);
+            palette._close = close;
             bar.append(close);
             const grid = el('div', 'brickbuild3d-palette-grid');
+            grid.setAttribute('role', 'group');
+            grid.setAttribute('aria-label', 'Official LDraw colours');
             Object.keys(colours).sort((a, b) => Number(a) - Number(b)).forEach((code) => {
                 const info = colourInfo(code);
                 const b = el('button', 'brickbuild3d-palette-swatch');
                 b.type = 'button';
                 b.style.background = info.hex;
                 b.title = info.name + ' (code ' + code + ')';
-                b.setAttribute('aria-label', info.name);
+                b.setAttribute('aria-label', `${info.name}, LDraw colour ${code}`);
                 b.addEventListener('click', () => {
                     const cb = paletteCallback;
                     closePalette();
@@ -268,13 +427,25 @@ export const init = (contextId) => {
                 grid.append(b);
             });
             palette.append(bar, grid);
+            palette.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closePalette();
+                    return;
+                }
+                trapFocus(palette, e);
+            });
             document.body.append(palette);
         }
+        palette._returnFocus = document.activeElement;
         if (palette._title) {
             palette._title.textContent = title || 'Choose an official LDraw colour';
         }
         palette.hidden = false;
         positionModal(palette, true);
+        const first = palette.querySelector('.brickbuild3d-palette-swatch') || palette._close;
+        first?.focus({preventScroll: true});
     };
 
     const cleanAnswerForType = (typeno) => {
@@ -310,13 +481,15 @@ export const init = (contextId) => {
             const cinfo = colourInfo(type.colour);
             const err = el('div', 'brickbuild3d-card-error');
             err.dataset.region = 'type-error';
+            const meta = el('div', 'brickbuild3d-card-meta');
             const colourRow = el('button', 'brickbuild3d-card-colour');
             colourRow.type = 'button';
-            colourRow.title = 'Change colour: ' + cinfo.name;
+            colourRow.title = 'Change colour: ' + cinfo.name + ' (' + type.partnumber + ')';
             colourRow.setAttribute('aria-label', 'Change colour for ' + name + '. Current colour: ' + cinfo.name);
             const sw = el('span', 'brickbuild3d-swatch-btn');
             sw.style.background = cinfo.hex;
-            colourRow.append(sw, document.createTextNode(cinfo.name + ' \u00B7 ' + type.partnumber + ' \u00B7 Change'));
+            colourRow.append(sw, el('span', 'brickbuild3d-card-colour-name', cinfo.name));
+            meta.append(colourRow, el('span', 'brickbuild3d-card-part', type.partnumber));
             colourRow.addEventListener('click', () => openPalette('Change colour for ' + name, (code) => {
                 if (types.some((t) => t.typeno !== type.typeno && t.partnumber === type.partnumber && t.colour === code)) {
                     err.textContent = 'That colour is already in the tray for this brick.';
@@ -325,7 +498,7 @@ export const init = (contextId) => {
                 type.colour = code;
                 writeTypes();
             }));
-            info.append(colourRow, err);
+            info.append(meta, err);
             const limitWrap = el('label', 'brickbuild3d-card-limit');
             limitWrap.title = 'How many of this brick the student gets. 0 means unlimited.';
             limitWrap.append(document.createTextNode('Limit '));
@@ -338,7 +511,7 @@ export const init = (contextId) => {
             qty.setAttribute('aria-label', 'Number of ' + name + ' in the tray, 0 for unlimited');
             qty.addEventListener('input', () => {
                 type.quantity = Math.max(0, parseInt(qty.value, 10) || 0);
-                writeTypes(true);
+                writeTypes(true, true);
             });
             limitWrap.append(qty);
             const remove = el('button', 'brickbuild3d-card-remove', 'Remove');
@@ -348,7 +521,9 @@ export const init = (contextId) => {
                 cleanAnswerForType(type.typeno);
                 writeTypes();
             });
-            card.append(thumbRegion, info, limitWrap, remove);
+            const actions = el('div', 'brickbuild3d-card-actions');
+            actions.append(limitWrap, remove);
+            card.append(thumbRegion, info, actions);
             trayEditor.append(card);
         });
     };
@@ -356,6 +531,11 @@ export const init = (contextId) => {
     // Gallery dialog.
     let gallery = null;
     let gallerySearch = '';
+    let galleryMessage = '';
+    let externalResults = [];
+    let externalState = 'idle';
+    let externalLatest = 0;
+    let externalTimer = null;
     const addPart = (partnumber, name, colour) => {
         if (types.some((t) => t.partnumber === partnumber && t.colour === colour)) {
             return false;
@@ -371,6 +551,48 @@ export const init = (contextId) => {
         writeTypes();
         return true;
     };
+    const setGalleryMessage = (text) => {
+        galleryMessage = text || '';
+        if (gallery?._msg) {
+            gallery._msg.textContent = galleryMessage;
+        }
+    };
+    const choosePartByNumber = (pn, fallbackName = '') => {
+        setGalleryMessage('Loading\u2026');
+        thumb(pn, previewColour, (part) => {
+            if (part.error || !validThumbImage(part.image)) {
+                setGalleryMessage(part.error || 'Could not load that part.');
+                return;
+            }
+            setGalleryMessage('');
+            const name = part.name || fallbackName || pn;
+            openPalette('Choose a colour for ' + name, (code) => {
+                if (!addPart(pn, name, code)) {
+                    setGalleryMessage('That brick and colour is already in the tray.');
+                    return;
+                }
+                setGalleryMessage('Added ' + name);
+                renderTray();
+                renderGallery();
+                if (gallery && !gallery.hidden) {
+                    gallery._search?.focus({preventScroll: true});
+                }
+            });
+        });
+    };
+    const closeGallery = () => {
+        if (!gallery || gallery.hidden) {
+            return;
+        }
+        gallery.hidden = true;
+        const target = gallery._returnFocus;
+        gallery._returnFocus = null;
+        if (target && target.isConnected) {
+            target.focus({preventScroll: true});
+        } else {
+            addBtn.focus({preventScroll: true});
+        }
+    };
     const galleryEnsure = () => {
         if (gallery) {
             return;
@@ -378,61 +600,91 @@ export const init = (contextId) => {
         gallery = el('div', 'brickbuild3d-gallery-modal');
         gallery.setAttribute('role', 'dialog');
         gallery.setAttribute('aria-modal', 'true');
+        gallery.tabIndex = -1;
         const bar = el('div', 'brickbuild3d-modal-bar');
-        bar.append(el('strong', '', 'Add bricks'));
+        const title = el('strong', '', 'Add bricks');
+        title.id = 'brickbuild3d-gallery-title';
+        gallery.setAttribute('aria-labelledby', title.id);
+        bar.append(title);
         const close = el('button', 'btn btn-secondary', 'Close');
         close.type = 'button';
-        close.addEventListener('click', () => {
-            gallery.hidden = true;
-        });
+        close.addEventListener('click', closeGallery);
         bar.append(close);
         const search = el('input', 'brickbuild3d-gallery-search');
         search.type = 'search';
-        search.placeholder = 'Search bricks by name or number, e.g. window, 3001';
-        search.addEventListener('input', () => {
-            gallerySearch = search.value.trim().toLowerCase();
-            renderGallery();
-        });
-        const body = el('div', 'brickbuild3d-gallery-body');
-        const custom = el('div', 'brickbuild3d-gallery-custom');
-        const customInput = el('input');
-        customInput.type = 'text';
-        customInput.placeholder = 'Other LDraw part number, e.g. 3062b';
-        const customBtn = el('button', 'btn btn-secondary', 'Add by part number');
-        customBtn.type = 'button';
-        const customMsg = el('span', 'brickbuild3d-gallery-msg');
-        customBtn.addEventListener('click', () => {
-            const pn = customInput.value.trim().toLowerCase();
-            if (!pn) {
+        search.setAttribute('aria-label', 'Search all bricks by name or number');
+        search.placeholder = 'Search parts by name or number, e.g. wheel, figure, 3001';
+        gallery._search = search;
+        gallery.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeGallery();
                 return;
             }
-            customMsg.textContent = 'Loading\u2026';
-            thumb(pn, previewColour, (part) => {
-                if (part.error || !part.html) {
-                    customMsg.textContent = part.error || 'Could not load that part.';
-                    return;
-                }
-                const name = part.name || pn;
-                openPalette('Choose a colour for ' + name, (code) => {
-                    if (!addPart(pn, name, code)) {
-                        customMsg.textContent = 'That brick and colour is already in the tray.';
-                    } else {
-                        customMsg.textContent = 'Added ' + name;
-                        renderTray();
+            trapFocus(gallery, e);
+        });
+        search.addEventListener('input', () => {
+            const query = search.value.trim();
+            gallerySearch = query.toLowerCase();
+            clearTimeout(externalTimer);
+            externalLatest++;
+            if (!query) {
+                externalResults = [];
+                externalState = 'idle';
+                setGalleryMessage('');
+                renderGallery();
+                return;
+            }
+            externalResults = [];
+            externalState = 'loading';
+            setGalleryMessage('Searching all LDraw parts\u2026');
+            renderGallery();
+            const request = externalLatest;
+            externalTimer = setTimeout(() => {
+                Promise.resolve(Ajax.call([{
+                    methodname: 'qtype_brickbuild_search_parts',
+                    args: {contextid: contextId, query: query},
+                }])[0]).then((result) => {
+                    if (request !== externalLatest) {
+                        return;
+                    }
+                    externalResults = (result && Array.isArray(result.parts)) ? result.parts : [];
+                    externalState = 'done';
+                    setGalleryMessage(externalResults.length
+                        ? `${externalResults.length} more matching parts found.`
+                        : 'No additional parts found.');
+                    if (gallery && !gallery.hidden) {
+                        renderGallery();
+                    }
+                }).catch(() => {
+                    if (request !== externalLatest) {
+                        return;
+                    }
+                    externalResults = [];
+                    externalState = 'error';
+                    setGalleryMessage('Part search is unavailable.');
+                    if (gallery && !gallery.hidden) {
                         renderGallery();
                     }
                 });
-            });
+            }, 250);
         });
-        custom.append(customInput, customBtn, customMsg);
-        gallery.append(bar, search, body, custom);
+        const msg = el('div', 'brickbuild3d-gallery-msg');
+        msg.setAttribute('role', 'status');
+        msg.setAttribute('aria-live', 'polite');
+        msg.textContent = galleryMessage;
+        const body = el('div', 'brickbuild3d-gallery-body');
+        gallery.append(bar, search, msg, body);
         document.body.append(gallery);
         gallery._body = body;
+        gallery._msg = msg;
     };
     const renderGallery = () => {
         galleryEnsure();
         const body = gallery._body;
         body.replaceChildren();
+        const catalogMatched = new Set();
         const matches = (partnumber, label) => !gallerySearch
             || label.toLowerCase().includes(gallerySearch) || partnumber.toLowerCase().includes(gallerySearch);
         Object.entries(CATALOG).forEach(([category, parts]) => {
@@ -440,6 +692,7 @@ export const init = (contextId) => {
             if (!shown.length) {
                 return;
             }
+            shown.forEach(([pn]) => catalogMatched.add(pn));
             const section = el('details', 'brickbuild3d-gallery-section');
             section.open = !!gallerySearch || category === Object.keys(CATALOG)[0];
             section.append(el('summary', '', `${category} (${shown.length})`));
@@ -460,11 +713,13 @@ export const init = (contextId) => {
                     tile.append(thumbRegion, el('span', 'brickbuild3d-tile-label', label));
                     const added = types.some((t) => t.partnumber === pn);
                     tile.classList.toggle('added', added);
+                    tile.setAttribute('aria-label', `${label}, part number ${pn}${added ? ', already in tray' : ''}`);
                     tile.addEventListener('click', () => {
                         openPalette('Choose a colour for ' + label, (code) => {
                             if (addPart(pn, label, code)) {
                                 renderTray();
                                 renderGallery();
+                                gallery?._search?.focus({preventScroll: true});
                             }
                         });
                     });
@@ -482,15 +737,72 @@ export const init = (contextId) => {
             section.append(grid);
             body.append(section);
         });
+        if (gallerySearch) {
+            const section = el('div', 'brickbuild3d-external-section');
+            const heading = externalState === 'loading'
+                ? 'Searching all LDraw parts\u2026'
+                : (externalState === 'error' ? 'Part search is unavailable.' : 'More LDraw parts');
+            section.append(el('div', 'brickbuild3d-external-heading', heading));
+            const available = externalResults.filter((part) => {
+                const pn = String(part.partnumber || '').toLowerCase();
+                return pn && !catalogMatched.has(pn);
+            });
+            const grid = el('div', 'brickbuild3d-gallery-grid');
+            if (available.length) {
+                available.forEach((part) => {
+                    const pn = String(part.partnumber).toLowerCase();
+                    const label = part.name || pn;
+                    const category = part.category || '';
+                    const tile = el('button', 'brickbuild3d-gallery-tile');
+                    tile.type = 'button';
+                    tile.dataset.partnumber = pn;
+                    tile.title = category ? `${label} (${pn}) \u00B7 ${category}` : `${label} (${pn})`;
+                    const thumbRegion = el('div', 'brickbuild3d-tile-thumb');
+                    renderThumb(thumbRegion, pn, previewColour);
+                    const labelSpan = el('span', 'brickbuild3d-tile-label', label);
+                    labelSpan.append(el('span', 'brickbuild3d-tile-partnumber', pn));
+                    tile.append(thumbRegion, labelSpan);
+                    const isAdded = types.some((t) => t.partnumber === pn);
+                    tile.classList.toggle('added', isAdded);
+                    tile.setAttribute('aria-label', `${label}, part number ${pn}${category ? ', ' + category : ''}`
+                        + `${isAdded ? ', already in tray' : ''}`);
+                    tile.addEventListener('click', () => choosePartByNumber(pn, label));
+                    grid.append(tile);
+                });
+            } else if (externalState === 'done') {
+                section.append(el('p', 'brickbuild3d-external-empty', 'No additional parts found.'));
+            }
+            if (/^[a-z0-9_.-]{1,40}$/i.test(gallerySearch)
+                    && !catalogMatched.has(gallerySearch)
+                    && !available.some((p) => String(p.partnumber).toLowerCase() === gallerySearch)) {
+                const tile = el('button', 'brickbuild3d-gallery-tile');
+                tile.type = 'button';
+                tile.title = 'Load LDraw part ' + gallerySearch;
+                const thumbRegion = el('div', 'brickbuild3d-tile-thumb');
+                thumbRegion.append(el('span', 'brickbuild3d-thumb-loading', 'LDraw'));
+                const labelSpan = el('span', 'brickbuild3d-tile-label', 'Load exact part');
+                labelSpan.append(el('span', 'brickbuild3d-tile-partnumber', gallerySearch));
+                tile.append(thumbRegion, labelSpan);
+                tile.setAttribute('aria-label', `Load exact LDraw part number ${gallerySearch}`);
+                tile.addEventListener('click', () => choosePartByNumber(gallerySearch));
+                grid.append(tile);
+            }
+            if (grid.children.length) {
+                section.append(grid);
+            }
+            body.prepend(section);
+        }
         if (!body.children.length) {
             body.append(el('p', 'brickbuild3d-empty', 'No bricks match your search.'));
         }
     };
     addBtn.addEventListener('click', () => {
         galleryEnsure();
+        gallery._returnFocus = document.activeElement;
         gallery.hidden = false;
         renderGallery();
         positionModal(gallery);
+        gallery._search?.focus({preventScroll: true});
     });
 
     // Preview and validation through the server.
@@ -521,7 +833,7 @@ export const init = (contextId) => {
             + '<canvas data-region="view" class="brickbuild3d-canvas"></canvas>'
             + '<div class="brickbuild3d-stage-msg">Loading 3D model builder\u2026</div></div>'
             + '<div class="brickbuild3d-tray" data-region="tray"></div>'
-            + '<div class="brickbuild3d-status sr-only" data-region="status" aria-live="polite"></div>';
+            + '<div class="brickbuild3d-status sr-only" data-region="status" role="status" aria-live="polite"></div>';
         modelRegion.append(root);
     };
     const refresh = () => {
@@ -573,12 +885,13 @@ export const init = (contextId) => {
             if (!config) {
                 return;
             }
+            config.designmode = true;
             const root = el('div', 'brickbuild3d-preview');
             root.innerHTML = '<div class="brickbuild3d-stage" data-region="stage">'
                 + '<canvas data-region="view" class="brickbuild3d-canvas"></canvas>'
                 + '<div class="brickbuild3d-stage-msg"></div></div>'
                 + '<div class="brickbuild3d-tray" data-region="tray"></div>'
-                + '<div class="brickbuild3d-status sr-only" data-region="status" aria-live="polite"></div>';
+                + '<div class="brickbuild3d-status sr-only" data-region="status" role="status" aria-live="polite"></div>';
             modelRegion.append(root);
             attach(root, answerField, config).then((b) => {
                 if (root.isConnected) {
@@ -609,15 +922,42 @@ export const init = (contextId) => {
         clearTimeout(timer);
         timer = setTimeout(refresh, DELAY);
     };
-    const writeTypes = (noRerender = false) => {
-        if (hidden) {
-            hidden.value = JSON.stringify(types);
-        }
+    const writeTypes = (noRerender = false, noRefresh = false) => {
+        persistTypes();
         if (!noRerender) {
             renderTray();
         }
-        schedule();
+        if (!noRefresh) {
+            schedule();
+        }
     };
+
+    syncBtn.addEventListener('click', () => {
+        if (!answerField) {
+            return;
+        }
+        const counts = countAnswerTypes();
+        const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+        if (!total) {
+            pickerMsg.textContent = 'Build the answer model first.';
+            return;
+        }
+        let updated = 0;
+        let removed = 0;
+        types = types.filter((type) => {
+            const count = counts.get(type.typeno) || 0;
+            if (count === 0) {
+                removed++;
+                return false;
+            }
+            type.quantity = Math.min(99, count);
+            updated++;
+            return true;
+        });
+        writeTypes();
+        pickerMsg.textContent = `Updated ${updated} brick ${updated === 1 ? 'limit' : 'limits'}`
+            + (removed ? ` and removed ${removed} unused ${removed === 1 ? 'type' : 'types'}.` : '.');
+    });
 
     const applyMode = () => {
         const mode = String(field('buildermode')?.value ?? '0');
@@ -626,15 +966,31 @@ export const init = (contextId) => {
             if (!node) {
                 return;
             }
-            const item = node.closest('.fitem') || node;
+            const item = node.closest('.fitem') || node.closest('fieldset') || node.closest('tr') || node;
             item.hidden = !show;
             item.style.display = show ? '' : 'none';
         };
+        const toggleHeader = (name, show) => {
+            const node = form.querySelector(`[id*="${name}"]`);
+            toggle(node, show);
+        };
         toggle(form.querySelector('#fgroup_id_canvasgroup'), !is3d);
+        toggle(field('canvaswidth'), !is3d);
+        toggle(field('canvasheight'), !is3d);
         toggle(form.querySelector('#fgroup_id_plategroup'), is3d);
+        toggle(field('platewidth'), is3d);
+        toggle(field('platedepth'), is3d);
         toggle(field('maxheight'), is3d);
-        toggle(form.querySelector('#id_bricksheader'), !is3d);
-        toggle(form.querySelector('#id_bricks3header'), is3d);
+        ['gravity', 'showgrid'].forEach((name) => {
+            const box = form.querySelector(`input[type="checkbox"][name="${name}"]`);
+            const item = box?.closest('.fitem');
+            if (item) {
+                item.hidden = false;
+                item.style.display = '';
+            }
+        });
+        toggleHeader('bricksheader', !is3d);
+        toggleHeader('bricks3header', is3d);
         toggle(form.querySelector('[data-region="brickbuild-modelpreview"]'), !is3d);
         toggle(modelRegion, is3d);
         toggle(picker, is3d);
@@ -642,6 +998,10 @@ export const init = (contextId) => {
             if (!node.id.startsWith('fgroup_id_bricks3_')) {
                 toggle(node, !is3d);
             }
+        });
+        form.querySelectorAll('[name^="bricks["]').forEach((node) => toggle(node, !is3d));
+        form.querySelectorAll('[name="addbricks"], [name="nobricks"], #id_addbricks').forEach((node) => {
+            toggle(node, !is3d);
         });
         return is3d;
     };
@@ -678,11 +1038,17 @@ export const init = (contextId) => {
         }
     });
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
+        if (e.key !== 'Escape') {
+            return;
+        }
+        if (palette && !palette.hidden) {
+            e.preventDefault();
             closePalette();
-            if (gallery) {
-                gallery.hidden = true;
-            }
+            return;
+        }
+        if (gallery && !gallery.hidden) {
+            e.preventDefault();
+            closeGallery();
         }
     });
 

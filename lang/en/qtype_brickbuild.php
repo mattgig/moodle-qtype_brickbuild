@@ -150,6 +150,7 @@ $string['imagesource'] = 'Picture of the model';
 $string['imagesource_help'] = 'The picture students copy. Drawn from the answer model, it always matches the answer. An uploaded picture, such as a photo of real bricks, must be checked against the answer model by hand.';
 $string['imageuploaded'] = 'Upload a picture';
 $string['keyhelp'] = 'To add a brick, choose it in the tray, then move it with the arrow keys and press Enter to put it down. On a brick, press Enter to pick it up and move it, or Delete to take it away. Escape puts a brick back. Control and Z undoes.';
+$string['keyhelp3d'] = 'Choose a brick from the tray, move it with the arrow keys, lift it with Page Up and Page Down, rotate it with Q, R, W, S, A and D, and press Enter to place it. Tab to a brick in the model to select it: Enter picks it up, Delete removes it, M picks up the selection, and [ or ] slides it along an axle. Escape cancels.';
 $string['ldrawurl'] = 'LDraw library URL';
 $string['ldrawurl_setting'] = 'The base URL used on the server to download LDraw parts for teaching staff. Students never contact this host; the needed parts are stored with the question.';
 $string['maxheight'] = 'Maximum height';

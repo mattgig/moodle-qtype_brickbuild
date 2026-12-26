@@ -23,7 +23,6 @@ use core_external\external_single_structure;
 use core_external\external_value;
 use qtype_brickbuild\ldraw;
 use qtype_brickbuild\ldrawcolours;
-use qtype_brickbuild\render3d;
 
 /**
  * Part names and thumbnails for the visual brick picker in the question form.
@@ -78,7 +77,7 @@ class get_parts extends external_api {
                 'partnumber' => $partnumber,
                 'colour' => $colour,
                 'name' => '',
-                'html' => '',
+                'geometry' => '',
                 'error' => '',
             ];
             if (!preg_match('/^[a-z0-9_.-]+$/i', $partnumber) || strlen($partnumber) > 80) {
@@ -93,10 +92,8 @@ class get_parts extends external_api {
             }
             try {
                 $part = ldraw::get_part($partnumber);
-                $colourinfo = ldrawcolours::get($colour);
-                $label = $colourinfo['name'] . ' ' . $part['name'];
                 $item['name'] = $part['name'];
-                $item['html'] = render3d::thumbnail($part, $colour, $label);
+                $item['geometry'] = json_encode($part, JSON_INVALID_UTF8_SUBSTITUTE) ?: '';
             } catch (\Throwable $e) {
                 $item['error'] = get_string('errorpartload', 'qtype_brickbuild', $partnumber);
             }
@@ -116,7 +113,7 @@ class get_parts extends external_api {
                 'partnumber' => new external_value(PARAM_RAW, 'LDraw part number'),
                 'colour' => new external_value(PARAM_RAW, 'LDraw colour code'),
                 'name' => new external_value(PARAM_TEXT, 'Part name'),
-                'html' => new external_value(PARAM_RAW, 'SVG thumbnail'),
+                'geometry' => new external_value(PARAM_RAW, 'JSON part geometry for the WebGL thumbnail'),
                 'error' => new external_value(PARAM_TEXT, 'Why the part could not be loaded, or empty'),
             ])),
         ]);

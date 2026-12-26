@@ -49,4 +49,12 @@ $functions = [
         'ajax' => true,
         'capabilities' => 'moodle/question:add, moodle/question:editmine, moodle/question:editall',
     ],
+    'qtype_brickbuild_search_parts' => [
+        'classname' => \qtype_brickbuild\external\search_parts::class,
+        'methodname' => 'execute',
+        'description' => 'Search the bundled LDraw part catalogue for the 3D brick picker.',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'moodle/question:add, moodle/question:editmine, moodle/question:editall',
+    ],
 ];
