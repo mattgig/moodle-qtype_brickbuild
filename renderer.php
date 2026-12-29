@@ -44,6 +44,9 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
     /** Height of the baseplate under the canvas, in SVG units. */
     const BASEPLATE_HEIGHT = 14;
 
+    /** Most stages drawn for a step-by-step model. */
+    const MAX_STAGES = 20;
+
     /** Radius of the correct / incorrect marks in review. */
     const MARK_RADIUS = 11;
 
@@ -247,6 +250,10 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             }
         }
         $config = $this->get_config3d($question, $qa, $locked, $hint);
+        $steps = '';
+        if (!$options->readonly && $types) {
+            $steps = $this->render_steps3d($question, $qa, $types, $idprefix . '-steps');
+        }
         $context = [
             'id' => $idprefix,
             'questiontext' => $question->format_questiontext($qa),
@@ -268,6 +275,7 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             'label' => $canvaslabel,
             'canvascaption' => get_string('canvascaption', 'qtype_brickbuild'),
             'picturecaption' => get_string('picturecaption', 'qtype_brickbuild'),
+            'steps' => $steps,
         ];
         $output = $this->render_from_template('qtype_brickbuild/question3d', $context);
         if (!$options->readonly && $types) {
@@ -996,6 +1004,17 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                 return '';
             }
             $types = $this->get_types3d($question);
+            $steps = $this->render_steps3d(
+                $question,
+                $qa,
+                $types,
+                $qa->get_outer_question_div_unique_id() . '-bb3-answer-steps'
+            );
+            if ($steps !== '') {
+                return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
+                    . $steps
+                    . $this->review_status_list($question, $qa);
+            }
             $answer = $question->get_answer3d();
             $svg = render3d::render(
                 $answer,
@@ -1049,6 +1068,115 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
         return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
             . html_writer::div($this->render_from_template('qtype_brickbuild/model', $context), 'brickbuild-correct-model')
             . $this->review_status_list($question, $qa);
+    }
+
+    /**
+     * The step-by-step stages of the answer as 3D views, with a navigator.
+     *
+     * The stages are drawn by the JavaScript viewer, like the review views.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param question_attempt $qa
+     * @param \stdClass[] $types 3D brick types with geometry
+     * @param string $id element id for the navigator
+     * @return string HTML, or empty if the answer has no steps.
+     */
+    protected function render_steps3d(
+        qtype_brickbuild_question $question,
+        question_attempt $qa,
+        array $types,
+        string $id
+    ): string {
+        $stages = $question->get_answer3d()->stages();
+        $total = count($stages);
+        if ($total < 1 || $total > self::MAX_STAGES || !$types) {
+            return '';
+        }
+        $baseplate = [(int) $question->platewidth, (int) $question->platedepth];
+        $models = [];
+        $labels = [];
+        $alts = [];
+        foreach ($stages as $i => $stage) {
+            $current = $i + 1;
+            $models[] = $stage->to_string();
+            $labels[] = get_string('stepcount', 'qtype_brickbuild', (object) [
+                'current' => $current,
+                'total' => $total,
+            ]);
+            $alts[] = get_string('stepimagealt', 'qtype_brickbuild', (object) [
+                'current' => $current,
+                'total' => $total,
+                'count' => $stage->count(),
+            ]);
+        }
+        $config = $this->get_config3d($question, $qa, [], null);
+        $config['readonly'] = true;
+        $config['guide'] = [];
+        $config['locked'] = [];
+        $config['hint'] = null;
+        $config['showgrid'] = false;
+        $config['marks'] = null;
+        $config['model'] = $models[0];
+        $config['models'] = $models;
+        $config['labels'] = $labels;
+        $config['alts'] = $alts;
+        $configjson = json_encode($config, JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+        $fallback = html_writer::div(
+            render3d::render($stages[0], $types, $baseplate, null, $alts[0]),
+            'brickbuild-correct-model'
+        );
+        $viewer = html_writer::div(
+            html_writer::tag('canvas', '', ['data-region' => 'view', 'class' => 'brickbuild3d-canvas'])
+            . html_writer::div($fallback, '', ['data-region' => 'fallback']),
+            'brickbuild3d-picture-viewer brickbuild3d-steps-viewer',
+            [
+                'id' => $id . '-view',
+                'data-region' => 'step-viewer',
+                'data-config' => $configjson,
+                'role' => 'img',
+                'aria-label' => $alts[0],
+            ]
+        );
+        $nav = '';
+        if ($total > 1) {
+            $range = html_writer::empty_tag('input', [
+                'type' => 'range',
+                'class' => 'brickbuild3d-steps-range',
+                'min' => 1,
+                'max' => $total,
+                'step' => 1,
+                'value' => 1,
+                'data-region' => 'step-range',
+                'aria-label' => get_string('stepsslider', 'qtype_brickbuild'),
+            ]);
+            $prev = html_writer::tag('button', get_string('stepsprevious', 'qtype_brickbuild'), [
+                'type' => 'button',
+                'class' => 'btn btn-secondary',
+                'data-action' => 'prev',
+                'disabled' => 'disabled',
+            ]);
+            $next = html_writer::tag('button', get_string('stepsnext', 'qtype_brickbuild'), [
+                'type' => 'button',
+                'class' => 'btn btn-secondary',
+                'data-action' => 'next',
+            ]);
+            $nav = $range . html_writer::div($prev . $next, 'brickbuild3d-steps-buttons');
+        }
+        $heading = html_writer::tag('strong', get_string('stepbystep', 'qtype_brickbuild'))
+            . ' ' . html_writer::span(
+                $labels[0],
+                'brickbuild3d-steps-count',
+                ['data-region' => 'step-count', 'role' => 'status']
+            );
+        $html = html_writer::div(
+            html_writer::div($heading, 'brickbuild3d-steps-head')
+                . $viewer
+                . $nav,
+            'brickbuild3d-steps',
+            ['id' => $id, 'data-region' => 'steps']
+        );
+        $this->page->requires->js_call_amd('qtype_brickbuild/steps', 'init', [$id]);
+        return $html;
     }
 
     /**

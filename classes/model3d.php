@@ -257,7 +257,7 @@ class model3d {
     /**
      * Make a model from bricks.
      *
-     * @param array[] $bricks each ['type','x','y','z','r'].
+     * @param array[] $bricks each ['type','x','y','z','r'] with optional step and ord.
      */
     public function __construct(array $bricks = []) {
         foreach ($bricks as $brick) {
@@ -272,6 +272,8 @@ class model3d {
                 'dz' => (int) ($brick['dz'] ?? 0),
                 'g' => (int) ($brick['g'] ?? 0),
                 'a' => (((int) ($brick['a'] ?? 0) % 36000) + 36000) % 36000,
+                'step' => max(0, (int) ($brick['step'] ?? 0)),
+                'ord' => max(0, (int) ($brick['ord'] ?? 0)),
             ];
         }
         usort($this->bricks, [self::class, 'compare']);
@@ -285,8 +287,13 @@ class model3d {
      * @return int
      */
     protected static function compare(array $a, array $b): int {
-        return [$a['y'], $a['x'], $a['z'], $a['type'], $a['o'], $a['dx'], $a['dy'], $a['dz'], $a['a'] ?? 0]
-            <=> [$b['y'], $b['x'], $b['z'], $b['type'], $b['o'], $b['dx'], $b['dy'], $b['dz'], $b['a'] ?? 0];
+        return [
+            $a['y'], $a['x'], $a['z'], $a['type'], $a['o'], $a['dx'], $a['dy'], $a['dz'],
+            $a['a'] ?? 0, $a['step'] ?? 0, $a['ord'] ?? 0,
+        ] <=> [
+            $b['y'], $b['x'], $b['z'], $b['type'], $b['o'], $b['dx'], $b['dy'], $b['dz'],
+            $b['a'] ?? 0, $b['step'] ?? 0, $b['ord'] ?? 0,
+        ];
     }
 
     /**
@@ -304,7 +311,8 @@ class model3d {
         }
         foreach (array_slice(explode(';', $value, $maxbricks + 1), 0, $maxbricks) as $part) {
             $pattern = '/^(\d{1,3}):(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,2})'
-                . '(?:,(-?\d{1,4}),(-?\d{1,4}),(-?\d{1,4})(?:,(\d{1,4})(?:,(-?\d{1,5}))?)?)?$/';
+                . '(?:,(-?\d{1,4}),(-?\d{1,4}),(-?\d{1,4})'
+                . '(?:,(\d{1,4})(?:,(-?\d{1,5})(?:,(\d{1,4})(?:,(\d{1,4}))?)?)?)?)?$/';
             if (preg_match($pattern, trim($part), $matches)) {
                 $o = (int) $matches[5];
                 if ($o >= 24) {
@@ -321,6 +329,8 @@ class model3d {
                     'dz' => (int) ($matches[8] ?? 0),
                     'g' => (int) ($matches[9] ?? 0),
                     'a' => ((((int) ($matches[10] ?? 0)) % 36000) + 36000) % 36000,
+                    'step' => max(0, (int) ($matches[11] ?? 0)),
+                    'ord' => max(0, (int) ($matches[12] ?? 0)),
                 ];
             }
         }
@@ -337,17 +347,63 @@ class model3d {
         return implode(';', array_map(function ($brick) use ($withgroups) {
             $text = "{$brick['type']}:{$brick['x']},{$brick['y']},{$brick['z']},{$brick['o']}";
             $a = (int) ($brick['a'] ?? 0);
-            if ($brick['dx'] || $brick['dy'] || $brick['dz'] || ($withgroups && $brick['g']) || $a) {
+            $step = (int) ($brick['step'] ?? 0);
+            $ord = (int) ($brick['ord'] ?? 0);
+            if ($brick['dx'] || $brick['dy'] || $brick['dz'] || ($withgroups && $brick['g']) || $a || $step || $ord) {
                 $text .= ",{$brick['dx']},{$brick['dy']},{$brick['dz']}";
-                if (($withgroups && $brick['g']) || $a) {
+                if (($withgroups && $brick['g']) || $a || $step || $ord) {
                     $text .= ',' . ($withgroups ? $brick['g'] : 0);
-                    if ($a) {
+                    if ($a || $step || $ord) {
                         $text .= ",{$a}";
+                        if ($step || $ord) {
+                            $text .= ",{$step},{$ord}";
+                        }
                     }
                 }
             }
             return $text;
         }, $this->bricks));
+    }
+
+    /**
+     * The construction stages for the student step-by-step view.
+     *
+     * Bricks with a step number appear from that stage onwards, in the
+     * teacher's order (ord). The complete model is always the last stage.
+     *
+     * @return model3d[] stages, or empty if no brick has a step.
+     */
+    public function stages(): array {
+        $steps = [];
+        foreach ($this->bricks as $brick) {
+            $step = (int) ($brick['step'] ?? 0);
+            if ($step > 0) {
+                $steps[$step] = true;
+            }
+        }
+        if (!$steps) {
+            return [];
+        }
+        ksort($steps);
+        $stages = [];
+        $shown = 0;
+        foreach (array_keys($steps) as $step) {
+            $subset = [];
+            foreach ($this->bricks as $brick) {
+                $bstep = (int) ($brick['step'] ?? 0);
+                if ($bstep > 0 && $bstep <= $step) {
+                    $subset[] = $brick;
+                }
+            }
+            if (count($subset) > $shown) {
+                $stages[] = new self($subset);
+                $shown = count($subset);
+            }
+        }
+        if ($shown < count($this->bricks)) {
+            $stages[] = new self($this->bricks);
+        }
+        return $stages;
     }
 
     /**

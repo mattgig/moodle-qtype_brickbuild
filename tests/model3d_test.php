@@ -229,29 +229,55 @@ final class model3d_test extends \advanced_testcase {
             '0:4,0,3,0;0:4,0,6,0;1:3,3,5,8,10,-20,0',
         ];
         foreach ($matching as $variant) {
-            [$response, $responseRejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
+            [$response, $responserejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
             $this->assertSame(3, $response->count(), $variant);
-            $this->assertSame([], $responseRejected, $variant);
+            $this->assertSame([], $responserejected, $variant);
             $this->assertCount(3, $response->match($answer, true, true, $types), $variant);
         }
 
         // One stud towards either brick, or more than the tolerance, does not count.
-        $tooFar = [
+        $toofar = [
             '0:4,0,3,0;0:4,0,6,0;1:3,3,4,1,10,-16,0',
             '0:4,0,3,0;0:4,0,6,0;1:3,3,6,1,10,-16,0',
             '0:4,0,3,0;0:4,0,6,0;1:3,3,5,1,10,-16,12',
         ];
-        foreach ($tooFar as $variant) {
-            [$response, $responseRejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
+        foreach ($toofar as $variant) {
+            [$response, $responserejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
             $this->assertSame(3, $response->count(), $variant);
-            $this->assertSame([], $responseRejected, $variant);
+            $this->assertSame([], $responserejected, $variant);
             $this->assertCount(2, $response->match($answer, true, true, $types), $variant);
         }
 
         // Shifted sideways off the holes, the axle overlaps and is rejected.
-        [$sideways, $sidewaysRejected] = model3d::parse('0:4,0,3,0;0:4,0,6,0;1:4,3,5,1,-30,-16,0')
+        [$sideways, $sidewaysrejected] = model3d::parse('0:4,0,3,0;0:4,0,6,0;1:4,3,5,1,-30,-16,0')
             ->clean($types, 8, 8, 24, true);
         $this->assertSame(2, $sideways->count());
-        $this->assertSame([model3d::REJECT_OVERLAP], array_map(fn($r) => $r[1], $sidewaysRejected));
+        $this->assertSame([model3d::REJECT_OVERLAP], array_map(fn($r) => $r[1], $sidewaysrejected));
+    }
+
+    public function test_steps_order_and_stages(): void {
+        $plain = model3d::parse('0:0,0,0,0;0:2,0,0,0');
+        $this->assertSame([], $plain->stages());
+        $this->assertSame('0:0,0,0,0;0:2,0,0,0', $plain->to_string());
+
+        $steps = model3d::parse(
+            '0:0,0,0,0,0,0,0,0,0,1,1;0:2,0,0,0,0,0,0,0,0,2,2;0:4,0,0,0,0,0,0,0,0,2,3;0:6,0,0,0'
+        );
+        $this->assertSame(
+            '0:0,0,0,0,0,0,0,0,0,1,1;0:2,0,0,0,0,0,0,0,0,2,2;0:4,0,0,0,0,0,0,0,0,2,3;0:6,0,0,0',
+            $steps->to_string()
+        );
+        $stages = $steps->stages();
+        $this->assertCount(3, $stages);
+        $this->assertSame([1, 3, 4], array_map(fn($stage) => $stage->count(), $stages));
+        $this->assertSame('0:0,0,0,0,0,0,0,0,0,1,1', $stages[0]->to_string());
+        $this->assertSame(4, $stages[2]->count());
+
+        // Metadata survives cleaning.
+        $types = [
+            0 => (object) ['typeno' => 0, 'width' => 1, 'depth' => 1, 'height' => 3, 'period' => 1, 'quantity' => 0],
+        ];
+        [$clean] = $steps->clean($types, 8, 8, 24, false);
+        $this->assertSame($steps->to_string(), $clean->to_string());
     }
 }

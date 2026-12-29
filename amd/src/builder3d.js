@@ -31,15 +31,17 @@ const ROOTS = new WeakMap();
 const RIM_MARGIN = 10;
 const RIM_INSET = 2;
 const PAN_STEP = 48;
+const MAX_STEPS = 12;
 
 const compare = (a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z)
     || (a.type - b.type) || ((a.o ?? 0) - (b.o ?? 0))
     || ((a.dx ?? 0) - (b.dx ?? 0)) || ((a.dy ?? 0) - (b.dy ?? 0)) || ((a.dz ?? 0) - (b.dz ?? 0))
-    || ((a.a ?? 0) - (b.a ?? 0));
+    || ((a.a ?? 0) - (b.a ?? 0)) || ((a.step ?? 0) - (b.step ?? 0)) || ((a.ord ?? 0) - (b.ord ?? 0));
 
 const MODEL_PART_PATTERN = new RegExp(
     '^(\\d{1,3}):(\\d{1,3}),(\\d{1,3}),(\\d{1,3}),(\\d{1,2})'
-    + '(?:,(-?\\d{1,4}),(-?\\d{1,4}),(-?\\d{1,4})(?:,(\\d{1,4})(?:,(-?\\d{1,5}))?)?)?$'
+    + '(?:,(-?\\d{1,4}),(-?\\d{1,4}),(-?\\d{1,4})'
+    + '(?:,(\\d{1,4})(?:,(-?\\d{1,5})(?:,(\\d{1,4})(?:,(\\d{1,4}))?)?)?)?)?$'
 );
 const parseModel = (value) => (value || '').split(';')
     .map((part) => part.trim().match(MODEL_PART_PATTERN))
@@ -55,6 +57,8 @@ const parseModel = (value) => (value || '').split(';')
         dz: Number(m[8] || 0),
         g: Number(m[9] || 0),
         a: ((Number(m[10] || 0) % 36000) + 36000) % 36000,
+        step: Number(m[11] || 0),
+        ord: Number(m[12] || 0),
     }))
     .sort(compare);
 
@@ -62,12 +66,17 @@ const formatModel = (bricks) => [...bricks].sort(compare)
     .map((b) => {
         let text = `${b.type}:${b.x},${b.y},${b.z},${b.o ?? 0}`;
         const a = ((Number(b.a) || 0) % 36000 + 36000) % 36000;
-        if (b.dx || b.dy || b.dz || b.g || a) {
+        const step = Number(b.step) || 0;
+        const ord = Number(b.ord) || 0;
+        if (b.dx || b.dy || b.dz || b.g || a || step || ord) {
             text += `,${b.dx || 0},${b.dy || 0},${b.dz || 0}`;
-            if (b.g || a) {
+            if (b.g || a || step || ord) {
                 text += `,${b.g || 0}`;
-                if (a) {
+                if (a || step || ord) {
                     text += `,${a}`;
+                    if (step || ord) {
+                        text += `,${step},${ord}`;
+                    }
                 }
             }
         }
@@ -611,7 +620,13 @@ class Builder3d {
         this.selectionShift = null;
         this.orientationLocked = false;
         this.pan = {x: 0, y: 0, z: 0};
-        this.cur = {x: 0, y: 0, z: 0, o: 0, dx: 0, dy: 0, dz: 0, g: 0, a: 0, off: 0};
+        this.cur = {x: 0, y: 0, z: 0, o: 0, dx: 0, dy: 0, dz: 0, g: 0, a: 0, step: 0, ord: 0, off: 0};
+        this.previewLimit = null;
+        this.stepsMarks = [];
+        this.stepsReady = false;
+        this.stepsPanel = null;
+        this.stepsPreviewLabel = null;
+        this.stepsMarkButton = null;
         this.undoStack = [];
         this.redoStack = [];
         this.controlButtons = {};
@@ -666,6 +681,9 @@ class Builder3d {
             this.buildControls();
             this.buildTray();
             this.setupAccessibility();
+            if (this.designmode) {
+                this.initSteps();
+            }
         }
         this.bindEvents();
         this.setupResizeObserver();
@@ -918,6 +936,9 @@ class Builder3d {
         this.a11y.setAttribute('aria-label', 'Bricks in your model');
         this.root.append(this.a11y);
         this.a11y.addEventListener('focusin', (e) => {
+            if (this.previewLimit !== null) {
+                return;
+            }
             const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
             if (!btn) {
                 return;
@@ -933,6 +954,9 @@ class Builder3d {
             }
         }, {signal: this.abort.signal});
         this.a11y.addEventListener('click', (e) => {
+            if (this.previewLimit !== null) {
+                return;
+            }
             const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
             if (!btn) {
                 return;
@@ -944,6 +968,9 @@ class Builder3d {
             }
         }, {signal: this.abort.signal});
         this.a11y.addEventListener('keydown', (e) => {
+            if (this.previewLimit !== null) {
+                return;
+            }
             const btn = e.target.closest?.('.brickbuild3d-a11y-brick');
             if (!btn) {
                 return;
@@ -1383,6 +1410,9 @@ class Builder3d {
                 return;
             }
         }
+        if (this.previewLimit !== null) {
+            return;
+        }
         const actions = {
             r: () => this.rotate('Y', 1),
             e: () => this.rotate('Y', 1),
@@ -1494,6 +1524,16 @@ class Builder3d {
         this.panBy(dx, dy);
     }
 
+    setModel(value) {
+        this.bricks = parseModel(value || '');
+        this.active = null;
+        this.selection.clear();
+        this.selectionShift = null;
+        this.undoStack = [];
+        this.redoStack = [];
+        this.refresh();
+    }
+
     viewState() {
         return {
             theta: this.theta,
@@ -1510,6 +1550,250 @@ class Builder3d {
         this.pan = {x: 0, y: 0, z: 0};
         this.requestRender();
         this.announce('View centred.');
+    }
+
+    initSteps() {
+        this.stepsReady = true;
+        const bricks = this.bricks;
+        const hasord = bricks.some((b) => (b.ord || 0) > 0);
+        const sorted = [...bricks].sort((a, b) => {
+            const ao = (a.ord || 0) || (hasord ? Number.MAX_SAFE_INTEGER : 0);
+            const bo = (b.ord || 0) || (hasord ? Number.MAX_SAFE_INTEGER : 0);
+            return (ao - bo) || compare(a, b);
+        });
+        sorted.forEach((b, i) => {
+            b.ord = i + 1;
+        });
+        const steps = [...new Set(bricks.map((b) => b.step || 0).filter((s) => s > 0))]
+            .sort((a, b) => a - b);
+        this.stepsMarks = [];
+        let upto = 0;
+        steps.forEach((s) => {
+            const top = bricks.reduce((m, b) => (
+                (b.step || 0) > 0 && (b.step || 0) <= s ? Math.max(m, b.ord || 0) : m
+            ), 0);
+            if (top > upto) {
+                upto = top;
+                this.stepsMarks.push(top);
+            }
+        });
+        this.applySteps();
+        this.stepsPanel = document.createElement('div');
+        this.stepsPanel.className = 'brickbuild3d-stepsbox';
+        this.stepsPanel.dataset.region = 'stepsbox';
+        this.root.insertBefore(this.stepsPanel, this.tray || null);
+    }
+
+    syncSteps() {
+        const bricks = this.bricks;
+        const hasord = bricks.some((b) => (b.ord || 0) > 0);
+        const sorted = [...bricks].sort((a, b) => {
+            const ao = (a.ord || 0) || (hasord ? Number.MAX_SAFE_INTEGER : 0);
+            const bo = (b.ord || 0) || (hasord ? Number.MAX_SAFE_INTEGER : 0);
+            return (ao - bo) || compare(a, b);
+        });
+        sorted.forEach((b, i) => {
+            b.ord = i + 1;
+        });
+        const n = bricks.length;
+        this.stepsMarks = [...new Set(this.stepsMarks.map((m) => Math.min(m, n)).filter((m) => m > 0))]
+            .sort((a, b) => a - b);
+        if (this.previewLimit !== null) {
+            this.previewLimit = this.previewLimit >= n ? null : Math.max(0, this.previewLimit);
+        }
+        this.applySteps();
+        this.renderStepsPanel();
+    }
+
+    applySteps() {
+        const marks = this.stepsMarks;
+        this.bricks.forEach((b) => {
+            const ord = b.ord || 0;
+            let step = 0;
+            for (let i = 0; i < marks.length; i++) {
+                if (ord <= marks[i]) {
+                    step = i + 1;
+                    break;
+                }
+            }
+            b.step = step;
+        });
+    }
+
+    renderStepsPanel() {
+        if (!this.stepsPanel) {
+            return;
+        }
+        const panel = this.stepsPanel;
+        panel.replaceChildren();
+        const n = this.bricks.length;
+        const ordered = [...this.bricks].sort((a, b) => (a.ord || 0) - (b.ord || 0));
+        const head = document.createElement('div');
+        head.className = 'brickbuild3d-steps-head';
+        const title = document.createElement('strong');
+        title.textContent = 'Steps';
+        const hint = document.createElement('span');
+        hint.className = 'brickbuild3d-steps-hint';
+        hint.textContent = 'Order the bricks and mark points in time. The complete model is always the last step.';
+        head.append(title, hint);
+        panel.append(head);
+        if (!n) {
+            const empty = document.createElement('p');
+            empty.className = 'brickbuild3d-steps-empty';
+            empty.textContent = 'Place bricks to set the build order and steps.';
+            panel.append(empty);
+            return;
+        }
+        const list = document.createElement('ol');
+        list.className = 'brickbuild3d-steps-order';
+        ordered.forEach((brick, index) => {
+            const item = document.createElement('li');
+            item.className = 'brickbuild3d-steps-item';
+            const swatch = document.createElement('span');
+            swatch.className = 'brickbuild3d-steps-swatch';
+            const type = this.typeFor(brick.type);
+            swatch.style.background = type ? type.colorhex : '#999999';
+            const text = document.createElement('span');
+            text.className = 'brickbuild3d-steps-name';
+            text.textContent = `${index + 1}. ${this.describeBrick(brick)}`;
+            const makeButton = (label, dir, disabled, title) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'brickbuild3d-steps-move';
+                button.textContent = label;
+                button.disabled = disabled;
+                button.title = title;
+                button.setAttribute('aria-label', title);
+                button.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    this.moveStepBrick(index, dir);
+                }, {signal: this.abort.signal});
+                return button;
+            };
+            const name = this.describeBrick(brick);
+            item.append(
+                swatch,
+                text,
+                makeButton('\u2191', -1, index === 0, `Move ${name} earlier`),
+                makeButton('\u2193', 1, index === ordered.length - 1, `Move ${name} later`)
+            );
+            list.append(item);
+        });
+        panel.append(list);
+        const sliderRow = document.createElement('div');
+        sliderRow.className = 'brickbuild3d-steps-slider';
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.min = '0';
+        range.max = String(n);
+        range.step = '1';
+        range.value = String(this.previewLimit === null ? n : Math.min(this.previewLimit, n));
+        range.setAttribute('aria-label', 'Preview how many bricks are built at a point in time');
+        range.addEventListener('input', () => {
+            this.setStagePreview(Number(range.value));
+        }, {signal: this.abort.signal});
+        const previewLabel = document.createElement('span');
+        previewLabel.className = 'brickbuild3d-steps-preview';
+        this.stepsPreviewLabel = previewLabel;
+        sliderRow.append(range, previewLabel);
+        panel.append(sliderRow);
+        const markRow = document.createElement('div');
+        markRow.className = 'brickbuild3d-steps-marks';
+        const markButton = document.createElement('button');
+        markButton.type = 'button';
+        markButton.className = 'btn btn-secondary btn-sm';
+        markButton.textContent = 'Mark step';
+        markButton.title = 'Mark the shown point as a step';
+        markButton.addEventListener('click', () => {
+            this.addStepMark(this.previewLimit === null ? n : this.previewLimit);
+        }, {signal: this.abort.signal});
+        this.stepsMarkButton = markButton;
+        markRow.append(markButton);
+        this.stepsMarks.forEach((m, index) => {
+            const chip = document.createElement('span');
+            chip.className = 'brickbuild3d-steps-chip';
+            const label = document.createElement('span');
+            label.textContent = `After ${m} ${m === 1 ? 'brick' : 'bricks'}`;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'brickbuild3d-steps-remove';
+            remove.textContent = '\u00d7';
+            remove.title = `Remove step after ${m} bricks`;
+            remove.setAttribute('aria-label', `Remove step after ${m} bricks`);
+            remove.addEventListener('click', () => {
+                this.removeStepMark(index);
+            }, {signal: this.abort.signal});
+            chip.append(label, remove);
+            markRow.append(chip);
+        });
+        panel.append(markRow);
+        this.updateStepControls();
+    }
+
+    updateStepControls() {
+        const n = this.bricks.length;
+        const limit = this.previewLimit;
+        const value = limit === null ? n : limit;
+        if (this.stepsPreviewLabel) {
+            this.stepsPreviewLabel.textContent = limit === null
+                ? `Showing all ${n} bricks`
+                : `Showing first ${limit} of ${n} bricks`;
+        }
+        if (this.stepsMarkButton) {
+            this.stepsMarkButton.disabled = value < 1 || this.stepsMarks.includes(value)
+                || this.stepsMarks.length >= MAX_STEPS;
+        }
+    }
+
+    setStagePreview(k) {
+        if (!this.stepsReady) {
+            return;
+        }
+        const n = this.bricks.length;
+        this.previewLimit = (k === null || k >= n) ? null : Math.max(0, k);
+        this.active = null;
+        this.selection.clear();
+        this.rebuildPlaced();
+        this.rebuildOverlay();
+        this.updateControls();
+        this.updateStepControls();
+        this.requestRender();
+    }
+
+    addStepMark(value) {
+        if (!this.stepsReady || value < 1 || this.stepsMarks.length >= MAX_STEPS) {
+            return;
+        }
+        if (!this.stepsMarks.includes(value)) {
+            this.stepsMarks.push(value);
+            this.stepsMarks.sort((a, b) => a - b);
+            this.applySteps();
+            this.refresh();
+        }
+    }
+
+    removeStepMark(index) {
+        if (!this.stepsReady || index < 0 || index >= this.stepsMarks.length) {
+            return;
+        }
+        this.stepsMarks.splice(index, 1);
+        if (!this.stepsMarks.length) {
+            this.previewLimit = null;
+        }
+        this.applySteps();
+        this.refresh();
+    }
+
+    moveStepBrick(index, dir) {
+        const ordered = [...this.bricks].sort((a, b) => (a.ord || 0) - (b.ord || 0));
+        const other = index + dir;
+        if (!ordered[index] || !ordered[other]) {
+            return;
+        }
+        const tmp = ordered[index].ord;
+        ordered[index].ord = ordered[other].ord;
+        ordered[other].ord = tmp;
+        this.refresh();
     }
 
     connectorsAllow(a, b) {
@@ -2162,7 +2446,7 @@ class Builder3d {
 
     choose(typeno) {
         const type = this.typeFor(typeno);
-        if (!type) {
+        if (!type || this.previewLimit !== null) {
             return;
         }
         this.setActive(this);
@@ -2194,6 +2478,8 @@ class Builder3d {
                 dz: 0,
                 g: 0,
                 a: 0,
+                step: 0,
+                ord: 0,
                 off: 0,
             };
             this.settle();
@@ -2290,6 +2576,8 @@ class Builder3d {
             dz: Math.round(this.cur.dz || 0),
             g: this.cur.g || 0,
             a: ((Number(this.cur.a) || 0) % 36000 + 36000) % 36000,
+            step: Number(this.cur.step) || 0,
+            ord: Number(this.cur.ord) || 0,
         };
     }
 
@@ -2559,6 +2847,8 @@ class Builder3d {
             dz: brick.dz || 0,
             g: brick.g || 0,
             a: brick.a || 0,
+            step: brick.step || 0,
+            ord: brick.ord || 0,
             off: 0,
         };
         return true;
@@ -2657,6 +2947,8 @@ class Builder3d {
             dz: brick.dz || 0,
             g: 0,
             a: brick.a || 0,
+            step: 0,
+            ord: 0,
             off: 0,
         };
         this.settle();
@@ -2747,6 +3039,12 @@ class Builder3d {
         }
         this.drag = {x: e.clientX, y: e.clientY, moved: false, mode: 'orbit', button: e.button};
         if (this.readonly) {
+            if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
+                this.drag.mode = 'pan';
+            }
+            return;
+        }
+        if (this.previewLimit !== null) {
             if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey)) {
                 this.drag.mode = 'pan';
             }
@@ -2960,6 +3258,9 @@ class Builder3d {
     }
 
     refresh() {
+        if (this.designmode && this.stepsReady) {
+            this.syncSteps();
+        }
         this.rebuildPlaced();
         this.rebuildOverlay();
         this.updateTray();
@@ -3010,6 +3311,9 @@ class Builder3d {
         const markSize = Math.max(24, Math.max(this.width, this.depth) * S * 0.045);
         const shift = this.selectionShift;
         this.bricks.forEach((brick, index) => {
+            if (this.previewLimit !== null && (brick.ord || 0) > this.previewLimit) {
+                return;
+            }
             const shown = shift && this.selection.has(index)
                 ? {...brick, x: brick.x + shift.dx, y: brick.y + shift.dy, z: brick.z + shift.dz}
                 : brick;
@@ -3045,7 +3349,7 @@ class Builder3d {
             const hintModel = this.createModel(this.config.hint, 'hint');
             this.overlay.add(hintModel);
         }
-        if (this.active !== null) {
+        if (this.active !== null && this.previewLimit === null) {
             this.settle();
             const brick = this.previewBrick();
             const ok = this.softValid(brick);
@@ -3095,7 +3399,9 @@ class Builder3d {
         if (!this.field || this.readonly) {
             return;
         }
-        const value = formatModel(this.bricks);
+        const withSteps = this.designmode && this.stepsMarks && this.stepsMarks.length > 0;
+        const bricks = withSteps ? this.bricks : this.bricks.map((b) => ({...b, step: 0, ord: 0}));
+        const value = formatModel(bricks);
         if (this.field.value !== value) {
             this.field.value = value;
             this.field.dispatchEvent(new Event('change', {bubbles: true}));
@@ -3105,6 +3411,11 @@ class Builder3d {
     captureImage(width = 960, height = 720) {
         if (this.selectionShift) {
             this.selectionShift = null;
+            this.rebuildPlaced();
+        }
+        const oldLimit = this.previewLimit;
+        if (oldLimit !== null) {
+            this.previewLimit = null;
             this.rebuildPlaced();
         }
         const canvas = document.createElement('canvas');
@@ -3160,6 +3471,10 @@ class Builder3d {
         this.guideGroup.visible = oldGuide;
         if (this.grid) {
             this.grid.visible = oldGrid;
+        }
+        if (oldLimit !== null) {
+            this.previewLimit = oldLimit;
+            this.rebuildPlaced();
         }
         return url;
     }

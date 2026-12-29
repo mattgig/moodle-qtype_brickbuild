@@ -324,5 +324,35 @@ function xmldb_qtype_brickbuild_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122437, 'qtype', 'brickbuild');
     }
 
+    if ($oldversion < 2026122438) {
+        // Teacher-defined build order and steps for the student step-by-step view.
+        upgrade_plugin_savepoint(true, 2026122438, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122439) {
+        // Draw the step-by-step stages with the JavaScript 3D viewer.
+        upgrade_plugin_savepoint(true, 2026122439, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122440) {
+        // Show the step-by-step view in place of the Build this picture for students.
+        upgrade_plugin_savepoint(true, 2026122440, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122441) {
+        // Hide the stage slider and buttons when there is only one stage.
+        upgrade_plugin_savepoint(true, 2026122441, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122442) {
+        // Use the step-by-step view in place of the model to build view in review.
+        upgrade_plugin_savepoint(true, 2026122442, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122443) {
+        // Give the step-by-step view the same width as the builder views.
+        upgrade_plugin_savepoint(true, 2026122443, 'qtype', 'brickbuild');
+    }
+
     return true;
 }

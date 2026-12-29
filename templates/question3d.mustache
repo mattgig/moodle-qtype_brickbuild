@@ -42,9 +42,14 @@
     </div>
     <div class="brickbuild-layout">
         {{^readonly}}
-        <figure class="brickbuild-picture">
+        <figure class="brickbuild-picture{{#steps}} brickbuild-picture-steps{{/steps}}">
+            {{#steps}}
+            {{{steps}}}
+            {{/steps}}
+            {{^steps}}
             <figcaption>{{picturecaption}}</figcaption>
             {{#pictureurl}}<img src="{{{pictureurl}}}" alt="{{imagealt}}" class="img-fluid">{{/pictureurl}}
+            {{/steps}}
         </figure>
         <figure class="brickbuild-build">
             <figcaption>{{canvascaption}}</figcaption>

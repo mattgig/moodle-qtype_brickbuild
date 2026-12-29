@@ -121,6 +121,166 @@
     color: #b71c1c;
 }
 
+/* Student step-by-step view, in place of the Build this picture. */
+.que.brickbuild .brickbuild-picture-steps {
+    flex: 3 1 20rem;
+    max-width: none;
+}
+
+.que.brickbuild .brickbuild-picture-steps .brickbuild3d-steps-viewer {
+    height: 420px;
+    max-height: 60vh;
+}
+
+@media (max-width: 650px) {
+    .que.brickbuild .brickbuild-picture-steps .brickbuild3d-steps-viewer {
+        height: 300px;
+    }
+}
+
+.brickbuild3d-steps {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    max-width: none;
+}
+
+.brickbuild3d-steps-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    margin-bottom: 0.4rem;
+}
+
+.brickbuild3d-steps-count {
+    color: #37474f;
+}
+
+.brickbuild3d-steps-viewer {
+    width: 100%;
+}
+
+.brickbuild3d-steps-range {
+    width: 100%;
+    margin: 0.5rem 0 0.35rem;
+}
+
+.brickbuild3d-steps-buttons {
+    display: flex;
+    gap: 0.5rem;
+}
+
+/* Teacher steps panel in the 3D answer builder. */
+.brickbuild3d-stepsbox {
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 0.5rem;
+    padding: 0.6rem 0.75rem;
+    margin: 0.5rem 0;
+}
+
+.brickbuild3d-steps-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.brickbuild3d-steps-hint {
+    color: #546e7a;
+    font-size: 0.875rem;
+}
+
+.brickbuild3d-steps-order {
+    list-style: none;
+    margin: 0.5rem 0;
+    padding: 0;
+    max-height: 14rem;
+    overflow-y: auto;
+}
+
+.brickbuild3d-steps-item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.15rem 0;
+}
+
+.brickbuild3d-steps-swatch {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 0.2rem;
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    flex: 0 0 auto;
+}
+
+.brickbuild3d-steps-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.brickbuild3d-steps-move {
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 0.25rem;
+    background: #fff;
+    padding: 0.1rem 0.45rem;
+    line-height: 1.2;
+}
+
+.brickbuild3d-steps-move:disabled {
+    opacity: 0.35;
+}
+
+.brickbuild3d-steps-slider {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.brickbuild3d-steps-slider input[type="range"] {
+    flex: 1 1 12rem;
+}
+
+.brickbuild3d-steps-preview {
+    color: #37474f;
+    font-size: 0.875rem;
+}
+
+.brickbuild3d-steps-marks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+}
+
+.brickbuild3d-steps-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.45rem;
+    border-radius: 999px;
+    background: #e3f2fd;
+    color: #0d47a1;
+    font-size: 0.875rem;
+}
+
+.brickbuild3d-steps-remove {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-weight: bold;
+    line-height: 1;
+    padding: 0 0.15rem;
+}
+
+.brickbuild3d-steps-empty {
+    margin: 0.5rem 0 0;
+    color: #546e7a;
+}
+
 @media (forced-colors: active) {
     .brickbuild-model .brickbuild-missing,
     .brickbuild-model .brickbuild-mark circle {
