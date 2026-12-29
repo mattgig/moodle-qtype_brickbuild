@@ -71,19 +71,20 @@ class connectors {
         $h = (int) ($type->height ?? 1);
         $cy = $h * model3d::PLATE_HEIGHT / 2;
         $ports = [];
-        $isAxle = in_array($part, self::AXLES, true)
+        $isaxle = in_array($part, self::AXLES, true)
             || (preg_match('/^(Technic\s+)?Axle\b/i', $name)
                 && !preg_match('/\b(Hose|Connector|Pin|Bush|Nut|Winder|Towball|Panel|Separator|Joint)\b/i', $name));
-        $isTyre = in_array($part, self::TYRES, true) || preg_match('/^(Tyre|Tire)\b/i', $name);
-        $isExcludedWheel = preg_match(
-            '/^(Wheel\s+(Cover|Holder|Arch|Mudguard|Chair|Steering|Skateboard|Trolley|Wagon|Barrow|Roller|Rail|Train|Bogie)s?\b|Wheelchair\b)/i',
+        $istyre = in_array($part, self::TYRES, true) || preg_match('/^(Tyre|Tire)\b/i', $name);
+        $isexcludedwheel = preg_match(
+            '/^(Wheel\s+(Cover|Holder|Arch|Mudguard|Chair|Steering|Skateboard|Trolley|Wagon|'
+                . 'Barrow|Roller|Rail|Train|Bogie)s?\b|Wheelchair\b)/i',
             $name
         );
-        $isRim = in_array($part, self::RIMS, true)
+        $isrim = in_array($part, self::RIMS, true)
             || preg_match('/^(Wheel\s+Rim\b|Rim\b)/i', $name)
-            || (preg_match('/^Wheel\b/i', $name) && !$isExcludedWheel);
-        $isCompleteWheel = $isRim && preg_match('/^Wheel\b.*\b(Tyre|Tire)\b/i', $name);
-        if ($isAxle) {
+            || (preg_match('/^Wheel\b/i', $name) && !$isexcludedwheel);
+        $iscompletewheel = $isrim && preg_match('/^Wheel\b.*\b(Tyre|Tire)\b/i', $name);
+        if ($isaxle) {
             $ports[] = [
                 'kind' => 'axle',
                 'role' => 'male',
@@ -92,14 +93,14 @@ class connectors {
                 'half' => $w * model3d::STUD_PITCH / 2,
             ];
         }
-        if ($isRim) {
+        if ($isrim) {
             $ports[] = [
                 'kind' => 'axle',
                 'role' => 'female',
                 'point' => [0.0, $cy, 0.0],
                 'axis' => [0, 0, 1],
             ];
-            if (!$isCompleteWheel) {
+            if (!$iscompletewheel) {
                 $ports[] = [
                     'kind' => 'tyre',
                     'role' => 'male',
@@ -109,7 +110,7 @@ class connectors {
                 ];
             }
         }
-        if ($isTyre) {
+        if ($istyre) {
             $ports[] = [
                 'kind' => 'tyre',
                 'role' => 'female',
@@ -307,9 +308,9 @@ class connectors {
     protected static function coaxial_clearance(array $pa, array $pb): bool {
         foreach ($pa as $x) {
             foreach ($pb as $y) {
-                $isTyre = ($x['kind'] === 'tyre' && $x['role'] === 'female')
+                $istyre = ($x['kind'] === 'tyre' && $x['role'] === 'female')
                     || ($y['kind'] === 'tyre' && $y['role'] === 'female');
-                if (!$isTyre) {
+                if (!$istyre) {
                     continue;
                 }
                 $alen = sqrt($x['axis'][0] ** 2 + $x['axis'][1] ** 2 + $x['axis'][2] ** 2);

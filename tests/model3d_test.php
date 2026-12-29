@@ -158,6 +158,12 @@ final class model3d_test extends \advanced_testcase {
         $rotated = model3d::rotate_orientation(0, 'X', 1);
         $turned = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 2, 'o' => $rotated]]);
         $this->assertSame([0 => 0], $turned->match($answer, false, true, [0 => $axle]));
+        $slid = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 2, 'o' => 0, 'dx' => 6]]);
+        $this->assertSame([0 => 0], $slid->match($answer, false, true, [0 => $axle]));
+        $shifted = new model3d([['type' => 0, 'x' => 3, 'y' => 0, 'z' => 2, 'o' => 0]]);
+        $this->assertSame([], $shifted->match($answer, false, true, [0 => $axle]));
+        $sideways = new model3d([['type' => 0, 'x' => 2, 'y' => 0, 'z' => 3, 'o' => 0]]);
+        $this->assertSame([], $sideways->match($answer, false, true, [0 => $axle]));
 
         $slope = (object) [
             'typeno' => 1, 'partnumber' => '3039', 'name' => 'Slope 2 x 2',
@@ -195,5 +201,57 @@ final class model3d_test extends \advanced_testcase {
 
         [$model] = model3d::parse('0:0,0,0,0')->clean($types, 6, 6, 24, false);
         $this->assertSame('0:0,0,0,0', $model->to_string());
+    }
+
+    public function test_grades_axle_centred_or_slid_between_technic_bricks(): void {
+        $types = [
+            0 => (object) [
+                'typeno' => 0, 'partnumber' => '3700', 'name' => 'Technic Brick 1 x 2 with Hole',
+                'width' => 2, 'depth' => 1, 'height' => 3, 'period' => 2, 'quantity' => 2,
+            ],
+            1 => (object) [
+                'typeno' => 1, 'partnumber' => '3705', 'name' => 'Technic Axle 4',
+                'width' => 4, 'depth' => 1, 'height' => 2, 'period' => 2, 'quantity' => 1,
+            ],
+        ];
+        [$answer, $rejected] = model3d::parse('0:4,0,3,0;0:4,0,6,0;1:3,3,5,1,10,-16,0')
+            ->clean($types, 8, 8, 24, true);
+        $this->assertSame(3, $answer->count());
+        $this->assertSame([], $rejected);
+
+        $matching = [
+            // The axle exactly in the middle between the two Technic bricks.
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,5,1,10,-16,0',
+            // The same placement as the builder snaps it from y = 0.
+            '0:4,0,3,0;0:4,0,6,0;1:3,0,5,1,10,8,0',
+            // A slight slide along the axle, and the axle turned about its own length.
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,5,1,10,-16,4',
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,5,8,10,-20,0',
+        ];
+        foreach ($matching as $variant) {
+            [$response, $responseRejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
+            $this->assertSame(3, $response->count(), $variant);
+            $this->assertSame([], $responseRejected, $variant);
+            $this->assertCount(3, $response->match($answer, true, true, $types), $variant);
+        }
+
+        // One stud towards either brick, or more than the tolerance, does not count.
+        $tooFar = [
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,4,1,10,-16,0',
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,6,1,10,-16,0',
+            '0:4,0,3,0;0:4,0,6,0;1:3,3,5,1,10,-16,12',
+        ];
+        foreach ($tooFar as $variant) {
+            [$response, $responseRejected] = model3d::parse($variant)->clean($types, 8, 8, 24, true);
+            $this->assertSame(3, $response->count(), $variant);
+            $this->assertSame([], $responseRejected, $variant);
+            $this->assertCount(2, $response->match($answer, true, true, $types), $variant);
+        }
+
+        // Shifted sideways off the holes, the axle overlaps and is rejected.
+        [$sideways, $sidewaysRejected] = model3d::parse('0:4,0,3,0;0:4,0,6,0;1:4,3,5,1,-30,-16,0')
+            ->clean($types, 8, 8, 24, true);
+        $this->assertSame(2, $sideways->count());
+        $this->assertSame([model3d::REJECT_OVERLAP], array_map(fn($r) => $r[1], $sidewaysRejected));
     }
 }

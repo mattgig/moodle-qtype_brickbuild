@@ -50,7 +50,7 @@ class model3d {
     /** Plate height in LDU. */
     const PLATE_HEIGHT = 8;
 
-    /** Maximum sub-grid offset difference accepted when matching slid connector parts. */
+    /** Maximum offset difference in LDU accepted along or across a connector part when matching. */
     const MATCH_OFFSET_TOLERANCE = 10.0;
 
     /** @var array[] bricks, each ['type','x','y','z','o']. */
@@ -330,6 +330,7 @@ class model3d {
     /**
      * Canonical string of the model.
      *
+     * @param bool $withgroups whether to include brick groups in the string
      * @return string
      */
     public function to_string(bool $withgroups = true): string {
@@ -726,6 +727,86 @@ class model3d {
     }
 
     /**
+     * Effective world-space anchor of a brick in LDU.
+     *
+     * @param array $brick
+     * @return float[]
+     */
+    protected static function world_position(array $brick): array {
+        return [
+            (int) $brick['x'] * self::STUD_PITCH + (int) ($brick['dx'] ?? 0),
+            (int) $brick['y'] * self::PLATE_HEIGHT + (int) ($brick['dy'] ?? 0),
+            (int) $brick['z'] * self::STUD_PITCH + (int) ($brick['dz'] ?? 0),
+        ];
+    }
+
+    /**
+     * World axis along which a connector part can legally slide, or null.
+     *
+     * @param array $brick
+     * @param \stdClass|null $type
+     * @return float[]|null
+     */
+    protected static function sliding_axis(array $brick, ?\stdClass $type): ?array {
+        if (!$type) {
+            return null;
+        }
+        $name = (string) ($type->name ?? '');
+        $part = strtolower((string) ($type->partnumber ?? ''));
+        if (preg_match('/^Technic\s+(Brick|Beam)\b/i', $name) || in_array($part, ['3700', '3701', '3894'], true)) {
+            return null;
+        }
+        $axis = null;
+        foreach (connectors::ports_for_type($type) as $port) {
+            if ($port['kind'] === 'axle') {
+                $axis = $port['axis'];
+                break;
+            }
+        }
+        if ($axis === null) {
+            return null;
+        }
+        $m = self::orientation_matrix((int) $brick['o']);
+        $world = [
+            $m[0] * $axis[0] + $m[1] * $axis[1] + $m[2] * $axis[2],
+            $m[3] * $axis[0] + $m[4] * $axis[1] + $m[5] * $axis[2],
+            $m[6] * $axis[0] + $m[7] * $axis[1] + $m[8] * $axis[2],
+        ];
+        $len = sqrt($world[0] ** 2 + $world[1] ** 2 + $world[2] ** 2);
+        if ($len < 0.0001) {
+            return null;
+        }
+        return [$world[0] / $len, $world[1] / $len, $world[2] / $len];
+    }
+
+    /**
+     * Whether two brick positions agree, allowing a slight slide along a mounted axle.
+     *
+     * @param float[] $diff
+     * @param float[]|null $axisa
+     * @param float[]|null $axisb
+     * @return bool
+     */
+    protected static function positions_match(array $diff, ?array $axisa, ?array $axisb): bool {
+        if ($axisa !== null && $axisb !== null) {
+            $dot = abs($axisa[0] * $axisb[0] + $axisa[1] * $axisb[1] + $axisa[2] * $axisb[2]);
+            if ($dot >= 0.98) {
+                $along = $diff[0] * $axisa[0] + $diff[1] * $axisa[1] + $diff[2] * $axisa[2];
+                if (abs($along) > self::MATCH_OFFSET_TOLERANCE) {
+                    return false;
+                }
+                $perp = [
+                    $diff[0] - $axisa[0] * $along,
+                    $diff[1] - $axisa[1] * $along,
+                    $diff[2] - $axisa[2] * $along,
+                ];
+                return max(abs($perp[0]), abs($perp[1]), abs($perp[2])) <= self::MATCH_OFFSET_TOLERANCE;
+            }
+        }
+        return max(abs($diff[0]), abs($diff[1]), abs($diff[2])) <= self::MATCH_OFFSET_TOLERANCE;
+    }
+
+    /**
      * Match this model with an answer.
      *
      * @param model3d $answer
@@ -751,14 +832,27 @@ class model3d {
         $offsets = ['0,0,0' => [0, 0, 0]];
         if ($anywhere) {
             foreach ($this->bricks as $brick) {
+                $bpos = self::world_position($brick);
                 foreach ($answer->bricks as $abrick) {
                     if ($brick['type'] !== $abrick['type']) {
                         continue;
                     }
-                    $dx = $abrick['x'] - $brick['x'];
-                    $dy = $gravity ? 0 : $abrick['y'] - $brick['y'];
-                    $dz = $abrick['z'] - $brick['z'];
-                    $offsets["{$dx},{$dy},{$dz}"] = [$dx, $dy, $dz];
+                    $apos = self::world_position($abrick);
+                    $candidates = [
+                        [
+                            $abrick['x'] - $brick['x'],
+                            $gravity ? 0 : $abrick['y'] - $brick['y'],
+                            $abrick['z'] - $brick['z'],
+                        ],
+                        [
+                            (int) round(($apos[0] - $bpos[0]) / self::STUD_PITCH),
+                            $gravity ? 0 : (int) round(($apos[1] - $bpos[1]) / self::PLATE_HEIGHT),
+                            (int) round(($apos[2] - $bpos[2]) / self::STUD_PITCH),
+                        ],
+                    ];
+                    foreach ($candidates as [$dx, $dy, $dz]) {
+                        $offsets["{$dx},{$dy},{$dz}"] = [$dx, $dy, $dz];
+                    }
                 }
             }
         }
@@ -773,29 +867,40 @@ class model3d {
             }
             return self::canonical_orientation((int) $brick['o'], $groups[$brick['type']]);
         };
-        $basekey = fn($brick, $dx = 0, $dy = 0, $dz = 0) => $brick['type'] . ':'
-            . ($brick['x'] + $dx) . ',' . ($brick['y'] + $dy) . ',' . ($brick['z'] + $dz) . ','
+        $basekey = fn($brick) => $brick['type'] . ':'
             . $canonical($brick) . ',' . ($brick['a'] ?? 0);
         $answerindex = [];
+        $answerworld = [];
         foreach ($answer->bricks as $i => $brick) {
             $answerindex[$basekey($brick)][] = $i;
+            $answerworld[$i] = self::world_position($brick);
         }
         $best = [[], 0, 0, 0];
         foreach ($offsets as [$dx, $dy, $dz]) {
             $matches = [];
             $used = [];
             foreach ($this->bricks as $i => $brick) {
-                $key = $basekey($brick, $dx, $dy, $dz);
+                $key = $basekey($brick);
+                $type = $types[$brick['type']] ?? null;
+                $respaxis = self::sliding_axis($brick, $type);
+                $pos = self::world_position($brick);
+                $pos[0] += $dx * self::STUD_PITCH;
+                $pos[1] += $dy * self::PLATE_HEIGHT;
+                $pos[2] += $dz * self::STUD_PITCH;
                 foreach ($answerindex[$key] ?? [] as $ai) {
                     if (isset($used[$ai])) {
                         continue;
                     }
                     $abrick = $answer->bricks[$ai];
-                    if (
-                        abs($brick['dx'] - $abrick['dx']) <= self::MATCH_OFFSET_TOLERANCE
-                            && abs($brick['dy'] - $abrick['dy']) <= self::MATCH_OFFSET_TOLERANCE
-                            && abs($brick['dz'] - $abrick['dz']) <= self::MATCH_OFFSET_TOLERANCE
-                    ) {
+                    $atype = $types[$abrick['type']] ?? null;
+                    $ansaxis = self::sliding_axis($abrick, $atype);
+                    $apos = $answerworld[$ai];
+                    $diff = [
+                        $pos[0] - $apos[0],
+                        $pos[1] - $apos[1],
+                        $pos[2] - $apos[2],
+                    ];
+                    if (self::positions_match($diff, $respaxis, $ansaxis)) {
                         $matches[$i] = $ai;
                         $used[$ai] = true;
                         break;

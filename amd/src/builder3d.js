@@ -28,6 +28,9 @@ import * as THREE from 'qtype_brickbuild/three';
 const S = 20;
 const P = 8;
 const ROOTS = new WeakMap();
+const RIM_MARGIN = 10;
+const RIM_INSET = 2;
+const PAN_STEP = 48;
 
 const compare = (a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z)
     || (a.type - b.type) || ((a.o ?? 0) - (b.o ?? 0))
@@ -625,6 +628,22 @@ class Builder3d {
         this.theta = 0.6;
         this.phi = 0.95;
         this.dist = Math.max(160, Math.max(this.width, this.depth) * S * 1.9);
+        const view = config.view;
+        if (view && typeof view === 'object') {
+            if (Number.isFinite(Number(view.theta))) {
+                this.theta = Number(view.theta);
+            }
+            if (Number.isFinite(Number(view.phi))) {
+                this.phi = clamp(Number(view.phi), 0.12, 1.5);
+            }
+            if (Number.isFinite(Number(view.dist))) {
+                this.dist = clamp(Number(view.dist), 80, 2500);
+            }
+            if (view.pan && Number.isFinite(Number(view.pan.x)) && Number.isFinite(Number(view.pan.y))
+                    && Number.isFinite(Number(view.pan.z))) {
+                this.pan = {x: Number(view.pan.x), y: Number(view.pan.y), z: Number(view.pan.z)};
+            }
+        }
 
         for (const t of this.types.values()) {
             const geom = geometries.get(Number(t.typeno));
@@ -649,12 +668,40 @@ class Builder3d {
             this.setupAccessibility();
         }
         this.bindEvents();
+        this.setupResizeObserver();
         this.refresh();
         if (!Builder3d.current) {
             Builder3d.current = this;
         }
-        this.loop = this.loop.bind(this);
-        this.raf = requestAnimationFrame(this.loop);
+        this.requestRender();
+    }
+
+    setupResizeObserver() {
+        const onResize = () => {
+            if (this.destroyed) {
+                return;
+            }
+            this.fit();
+            this.requestRender();
+        };
+        if (typeof window.ResizeObserver !== 'undefined') {
+            this.resizeObserver = new window.ResizeObserver(onResize);
+            this.resizeObserver.observe(this.stage || this.view);
+        }
+        window.addEventListener('resize', onResize, {signal: this.abort.signal});
+    }
+
+    requestRender() {
+        if (this.destroyed || this.renderQueued) {
+            return;
+        }
+        this.renderQueued = true;
+        this.raf = requestAnimationFrame(() => {
+            this.renderQueued = false;
+            if (!this.destroyed) {
+                this.renderNow();
+            }
+        });
     }
 
     makeBuffer(array) {
@@ -675,8 +722,8 @@ class Builder3d {
         this.renderer.outputEncoding = THREE.sRGBEncoding;
 
         const ground = new THREE.Mesh(
-            new THREE.PlaneGeometry(this.width * S, this.depth * S),
-            new THREE.MeshStandardMaterial({color: '#8fa89a'})
+            new THREE.PlaneGeometry(this.width * S + 2 * RIM_MARGIN, this.depth * S + 2 * RIM_MARGIN),
+            new THREE.MeshStandardMaterial({map: this.makeBaseplateTexture()})
         );
         ground.rotation.x = -Math.PI / 2;
         ground.position.y = -0.5;
@@ -706,6 +753,66 @@ class Builder3d {
         this.guideGroup = new THREE.Group();
         this.scene.add(this.placed, this.overlay, this.guideGroup);
         this.buildGuide();
+    }
+
+    /**
+     * Texture for the ground plane: the baseplate with its orientation marker.
+     *
+     * The front edge has amber dashes, the right edge blue ticks, the back edge
+     * an orange band and the left edge white squares. A red corner block and a
+     * white arrow mark the front left.
+     *
+     * @returns {THREE.CanvasTexture}
+     */
+    makeBaseplateTexture() {
+        const m = RIM_MARGIN;
+        const inset = RIM_INSET;
+        const w = this.width * S;
+        const d = this.depth * S;
+        const k = Math.max(1, Math.min(6, Math.floor(1024 / Math.max(w + 2 * m, d + 2 * m))));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round((w + 2 * m) * k);
+        canvas.height = Math.round((d + 2 * m) * k);
+        const g = canvas.getContext('2d');
+        const px = (x) => (x + m) * k;
+        const py = (z) => (z + m) * k;
+        const rect = (x0, z0, x1, z1, colour) => {
+            g.fillStyle = colour;
+            g.fillRect(
+                Math.round(px(x0)),
+                Math.round(py(z0)),
+                Math.max(1, Math.round((x1 - x0) * k)),
+                Math.max(1, Math.round((z1 - z0) * k))
+            );
+        };
+        rect(-m, -m, w + m, d + m, '#455a64');
+        rect(0, -m + inset, w, -inset, '#ff7043');
+        for (let x = 0; x < w; x += 30) {
+            rect(x, d + inset, Math.min(x + 20, w), d + m - inset, '#ffc107');
+        }
+        for (let z = 0; z < d; z += 10) {
+            rect(w + inset, z, w + m - inset, Math.min(z + 3, d), '#42a5f5');
+            rect(-m + inset + 1, z + 3, -m + inset + 5, Math.min(z + 7, d), '#ffffff');
+        }
+        rect(-m, d, 0, d + m, '#d32f2f');
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.moveTo(px(4), py(d + inset));
+        g.lineTo(px(16), py(d + 5));
+        g.lineTo(px(4), py(d + m - inset));
+        g.closePath();
+        g.fill();
+        rect(0, 0, w, d, '#8fa89a');
+        g.strokeStyle = '#5f7b6e';
+        g.lineWidth = Math.max(1, Math.round(k * 0.5));
+        g.strokeRect(Math.round(px(0)), Math.round(py(0)), Math.round(w * k), Math.round(d * k));
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.encoding = THREE.sRGBEncoding;
+        texture.needsUpdate = true;
+        if (this.renderer.capabilities && this.renderer.capabilities.getMaxAnisotropy) {
+            texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+        }
+        return texture;
     }
 
     buildGuide() {
@@ -1059,6 +1166,27 @@ class Builder3d {
         editPop.append(editSep);
         add(editPop, 'clear', 'Clear all', 'Remove all bricks', () => this.clearAll());
 
+        if (this.designmode) {
+            const viewPop = menu('View');
+            add(
+                viewPop, 'viewup', '\u2191 Up', 'Shift the view up (Alt+Up Arrow)',
+                () => this.shiftView(0, -PAN_STEP), '', 'Alt+\u2191'
+            );
+            add(
+                viewPop, 'viewdown', '\u2193 Down', 'Shift the view down (Alt+Down Arrow)',
+                () => this.shiftView(0, PAN_STEP), '', 'Alt+\u2193'
+            );
+            add(
+                viewPop, 'viewleft', '\u2190 Left', 'Shift the view left (Alt+Left Arrow)',
+                () => this.shiftView(-PAN_STEP, 0), '', 'Alt+\u2190'
+            );
+            add(
+                viewPop, 'viewright', '\u2192 Right', 'Shift the view right (Alt+Right Arrow)',
+                () => this.shiftView(PAN_STEP, 0), '', 'Alt+\u2192'
+            );
+            add(viewPop, 'viewreset', 'Reset view', 'Centre the view on the baseplate again', () => this.resetView());
+        }
+
         add(controls, 'undo', 'Undo', 'Undo (Ctrl+Z)', () => this.undo(), '', 'Ctrl+Z');
         add(controls, 'redo', 'Redo', 'Redo (Ctrl+Y)', () => this.redo(), '', 'Ctrl+Y');
 
@@ -1242,6 +1370,19 @@ class Builder3d {
         }
         const k = e.key.toLowerCase();
         const step = e.shiftKey ? 4 : 1;
+        if (this.designmode && e.altKey) {
+            const views = {
+                arrowup: [0, -PAN_STEP],
+                arrowdown: [0, PAN_STEP],
+                arrowleft: [-PAN_STEP, 0],
+                arrowright: [PAN_STEP, 0],
+            };
+            if (views[k]) {
+                e.preventDefault();
+                this.shiftView(views[k][0], views[k][1]);
+                return;
+            }
+        }
         const actions = {
             r: () => this.rotate('Y', 1),
             e: () => this.rotate('Y', 1),
@@ -1300,10 +1441,7 @@ class Builder3d {
         }
     }
 
-    loop() {
-        if (this.destroyed) {
-            return;
-        }
+    renderNow() {
         this.fit();
         const target = new THREE.Vector3(
             this.pan.x,
@@ -1319,7 +1457,6 @@ class Builder3d {
         if (this.view.clientWidth && this.view.clientHeight) {
             this.renderer.render(this.scene, this.camera);
         }
-        this.raf = requestAnimationFrame(this.loop);
     }
 
     fit() {
@@ -1338,6 +1475,7 @@ class Builder3d {
 
     zoom(factor) {
         this.dist = clamp(this.dist * factor, 80, 2500);
+        this.requestRender();
     }
 
     panBy(dx, dy) {
@@ -1349,6 +1487,29 @@ class Builder3d {
         this.pan.x += (-dx * right.x + dy * up.x) * scale;
         this.pan.y += (-dx * right.y + dy * up.y) * scale;
         this.pan.z += (-dx * right.z + dy * up.z) * scale;
+        this.requestRender();
+    }
+
+    shiftView(dx, dy) {
+        this.panBy(dx, dy);
+    }
+
+    viewState() {
+        return {
+            theta: this.theta,
+            phi: this.phi,
+            dist: this.dist,
+            pan: {x: this.pan.x, y: this.pan.y, z: this.pan.z},
+        };
+    }
+
+    resetView() {
+        this.theta = 0.6;
+        this.phi = 0.95;
+        this.dist = Math.max(160, Math.max(this.width, this.depth) * S * 1.9);
+        this.pan = {x: 0, y: 0, z: 0};
+        this.requestRender();
+        this.announce('View centred.');
     }
 
     connectorsAllow(a, b) {
@@ -2742,6 +2903,7 @@ class Builder3d {
         } else if (this.drag.mode === 'orbit') {
             this.theta -= (now.x - old.x) * 0.008;
             this.phi = clamp(this.phi - (now.y - old.y) * 0.008, 0.12, 1.5);
+            this.requestRender();
         } else if (this.drag.mode === 'pan') {
             this.panBy(now.x - old.x, now.y - old.y);
         }
@@ -2803,6 +2965,7 @@ class Builder3d {
         this.updateTray();
         this.updateControls();
         this.updateField();
+        this.requestRender();
     }
 
     markTexture(correct) {
@@ -3004,6 +3167,10 @@ class Builder3d {
     destroy() {
         this.destroyed = true;
         cancelAnimationFrame(this.raf);
+        if (this.resizeObserver) {
+            this.resizeObserver.disconnect();
+            this.resizeObserver = null;
+        }
         this.abort.abort();
         if (this.root.contains(this.view)) {
             // The canvas may still be in the root; keep it for form previews that reuse it.

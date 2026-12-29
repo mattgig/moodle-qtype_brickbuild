@@ -1032,10 +1032,12 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
                     ]
                 );
                 return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
-                    . $viewer;
+                    . $viewer
+                    . $this->review_status_list($question, $qa);
             }
             return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
-                . $fallback;
+                . $fallback
+                . $this->review_status_list($question, $qa);
         }
         $context = $this->get_model_context(
             $question,
@@ -1045,6 +1047,72 @@ class qtype_brickbuild_renderer extends qtype_with_combined_feedback_renderer {
             false
         );
         return html_writer::div(get_string('correctanswer', 'qtype_brickbuild'), 'brickbuild-correct-label')
-            . html_writer::div($this->render_from_template('qtype_brickbuild/model', $context), 'brickbuild-correct-model');
+            . html_writer::div($this->render_from_template('qtype_brickbuild/model', $context), 'brickbuild-correct-model')
+            . $this->review_status_list($question, $qa);
+    }
+
+    /**
+     * Text list of the answer's bricks, saying which the response placed correctly.
+     *
+     * @param qtype_brickbuild_question $question
+     * @param question_attempt $qa
+     * @return string HTML
+     */
+    protected function review_status_list(qtype_brickbuild_question $question, question_attempt $qa): string {
+        $response = $qa->get_last_qt_data();
+        $items = [];
+        if ($question->is_3d()) {
+            $answer = $question->get_answer3d();
+            [$matches] = $question->get_model3d($response)->match_with_offset(
+                $answer,
+                $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
+                (bool) $question->gravity,
+                $question->bricks3
+            );
+            $placed = array_flip($matches);
+            foreach ($answer->get_bricks() as $i => $brick) {
+                $type = $question->bricks3[$brick['type']] ?? null;
+                if (!$type) {
+                    continue;
+                }
+                $name = (string) ($type->name ?? '');
+                $label = ldrawcolours::get($type->colour)['name'] . ' ' . strtolower($name);
+                $items[] = $this->review_status_item(trim($label), isset($placed[$i]));
+            }
+        } else {
+            $answer = $question->get_answer();
+            [$matches] = $question->get_model($response)->match_with_offset(
+                $answer,
+                $question->positionmode == qtype_brickbuild_question::POSITION_ANYWHERE,
+                (bool) $question->gravity
+            );
+            $placed = array_flip($matches);
+            foreach ($answer->get_bricks() as $i => $brick) {
+                $type = $question->bricks[$brick['type']] ?? null;
+                if (!$type) {
+                    continue;
+                }
+                $items[] = $this->review_status_item(bricks::get_label($type), isset($placed[$i]));
+            }
+        }
+        if (!$items) {
+            return '';
+        }
+        return html_writer::tag('ul', implode('', $items), ['class' => 'brickbuild-review-list']);
+    }
+
+    /**
+     * One item of the review status list.
+     *
+     * @param string $label brick description
+     * @param bool $correct whether it was placed correctly
+     * @return string HTML
+     */
+    protected function review_status_item(string $label, bool $correct): string {
+        return html_writer::tag(
+            'li',
+            get_string($correct ? 'reviewcorrect' : 'reviewwrong', 'qtype_brickbuild', $label),
+            ['class' => 'brickbuild-review-item ' . ($correct ? 'brickbuild-review-correct' : 'brickbuild-review-wrong')]
+        );
     }
 }

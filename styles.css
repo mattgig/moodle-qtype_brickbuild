@@ -108,6 +108,19 @@
     max-width: 30rem;
 }
 
+.que.brickbuild .brickbuild-review-list {
+    margin: 0.5rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.que.brickbuild .brickbuild-review-correct {
+    color: #1b5e20;
+}
+
+.que.brickbuild .brickbuild-review-wrong {
+    color: #b71c1c;
+}
+
 @media (forced-colors: active) {
     .brickbuild-model .brickbuild-missing,
     .brickbuild-model .brickbuild-mark circle {
@@ -503,8 +516,8 @@
 }
 
 /* 3D brick builder */
-.brickbuild3d-stage{position:relative;width:100%;height:420px;max-height:60vh;overflow:hidden;background:#dfe9f0;border:1px solid #b0bec5;border-radius:6px;touch-action:none}
-.brickbuild3d-canvas{display:block;width:100%;height:100%;touch-action:none}
+.brickbuild3d-stage{position:relative;width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:420px;max-height:60vh;overflow:hidden;background:#dfe9f0;border:1px solid #b0bec5;border-radius:6px;touch-action:none}
+.brickbuild3d-canvas{display:block;width:100%;height:100%;min-width:0;min-height:0;max-width:100%;max-height:100%;touch-action:none}
 .brickbuild3d-tray{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .brickbuild3d-tray-brick{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #90a4ae;border-radius:6px;background:#fff;color:#1b2a34;cursor:pointer;font:inherit}
 .brickbuild3d-tray-brick:hover{border-color:#546e7a}
@@ -600,8 +613,8 @@
 .brickbuild3d-ctrl.primary{background:#ffb300;border-color:transparent;font-weight:700}
 .brickbuild3d-toggle{display:inline-flex;align-items:center;gap:4px;padding:5px 9px;border:1px solid #90a4ae;border-radius:5px;background:#fff;color:#1b2a34;font:inherit;cursor:pointer;user-select:none}
 .brickbuild3d-toggle input{margin:0}
-[data-region="brickbuild3d-modelpreview"]{width:100%;max-width:none}
-.brickbuild3d-preview{width:100%}
+[data-region="brickbuild3d-modelpreview"]{width:100%;min-width:0;max-width:none}
+.brickbuild3d-preview{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 .brickbuild3d-preview .brickbuild3d-stage{height:clamp(380px,62vh,680px);max-height:72vh}
 @media(max-width:650px){
   .brickbuild3d-preview .brickbuild3d-stage{height:320px;max-height:55vh}

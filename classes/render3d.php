@@ -42,6 +42,44 @@ class render3d {
     /** Default maximum PNG height in pixels. */
     const MAX_PNG_HEIGHT = 480;
 
+    /** Width in LDU of the orientation marker rim outside the baseplate. */
+    const RIM_MARGIN = 10;
+
+    /** Inset in LDU of the patterned band from the outer rim edge and the plate. */
+    const RIM_INSET = 2;
+
+    /**
+     * Polygons of the baseplate orientation marker, in plate coordinates.
+     *
+     * The front edge (z = depth) has amber dashes, the right edge blue ticks,
+     * the back edge a solid orange band and the left edge white squares. A red
+     * corner block and a white arrow mark the front left.
+     *
+     * @param int $bw baseplate width in studs
+     * @param int $bd baseplate depth in studs
+     * @return array[] list of [points (x, z pairs), fill colour]
+     */
+    protected static function baseplate_shapes(int $bw, int $bd): array {
+        $w = $bw * self::STUD_PITCH;
+        $d = $bd * self::STUD_PITCH;
+        $m = self::RIM_MARGIN;
+        $i = self::RIM_INSET;
+        $rect = fn(float $x0, float $z0, float $x1, float $z1) => [[$x0, $z0], [$x1, $z0], [$x1, $z1], [$x0, $z1]];
+        $shapes = [];
+        $shapes[] = [$rect(-$m, -$m, $w + $m, $d + $m), '#455a64'];
+        $shapes[] = [$rect(0, -$m + $i, $w, -$i), '#ff7043'];
+        for ($x = 0; $x < $w; $x += 30) {
+            $shapes[] = [$rect($x, $d + $i, min($x + 20, $w), $d + $m - $i), '#ffc107'];
+        }
+        for ($z = 0; $z < $d; $z += 10) {
+            $shapes[] = [$rect($w + $i, $z, $w + $m - $i, min($z + 3, $d)), '#42a5f5'];
+            $shapes[] = [$rect(-$m + $i + 1, $z + 3, -$m + $i + 5, min($z + 7, $d)), '#ffffff'];
+        }
+        $shapes[] = [$rect(-$m, $d, 0, $d + $m), '#d32f2f'];
+        $shapes[] = [[[4, $d + $i], [16, $d + 5], [4, $d + $m - $i]], '#ffffff'];
+        return $shapes;
+    }
+
     /**
      * Project a world point to the isometric plane.
      *
@@ -86,10 +124,20 @@ class render3d {
         };
 
         $base = null;
+        $basemarks = [];
         if ($baseplate) {
             [$bw, $bd] = $baseplate;
             $w = $bw * self::STUD_PITCH;
             $d = $bd * self::STUD_PITCH;
+            foreach (self::baseplate_shapes($bw, $bd) as [$points, $fill]) {
+                $pts = [];
+                foreach ($points as [$px, $pz]) {
+                    [$sx, $sy] = self::project((float) $px, 0.0, (float) $pz);
+                    $grow($sx, $sy);
+                    $pts[] = [$sx, $sy];
+                }
+                $basemarks[] = ['points' => $pts, 'fill' => $fill];
+            }
             $corners = [[0, 0, 0], [$w, 0, 0], [$w, 0, $d], [0, 0, $d]];
             $pts = [];
             foreach ($corners as [$x, $y, $z]) {
@@ -177,6 +225,7 @@ class render3d {
         return [
             'faces' => $faces,
             'base' => $base,
+            'basemarks' => $basemarks,
             'marks' => $marks,
             'bounds' => $minx === INF ? null : [$minx, $miny, $maxx, $maxy],
         ];
@@ -211,6 +260,10 @@ class render3d {
         $vh = max(1, $maxy - $miny + $pad * 2);
         $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' . round($vx, 2) . ' ' . round($vy, 2) . ' '
             . round($vw, 2) . ' ' . round($vh, 2) . '" role="img" aria-label="' . s($label) . '" class="brickbuild3d-svg">';
+        foreach ($scene['basemarks'] as $mark) {
+            $pts = array_map(fn($p) => round($p[0], 2) . ',' . round($p[1], 2), $mark['points']);
+            $svg .= '<polygon points="' . implode(' ', $pts) . '" fill="' . $mark['fill'] . '"/>';
+        }
         if ($scene['base']) {
             $pts = array_map(fn($p) => round($p[0], 2) . ',' . round($p[1], 2), $scene['base']);
             $svg .= '<polygon points="' . implode(' ', $pts)
@@ -304,6 +357,15 @@ class render3d {
             }
             return $colours[$hex];
         };
+        foreach ($scene['basemarks'] as $mark) {
+            $pts = [];
+            foreach ($mark['points'] as $p) {
+                [$px, $py] = $map($p);
+                $pts[] = $px;
+                $pts[] = $py;
+            }
+            imagefilledpolygon($img, $pts, $colour($mark['fill']));
+        }
         if ($scene['base']) {
             $pts = [];
             foreach ($scene['base'] as $p) {

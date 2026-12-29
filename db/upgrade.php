@@ -309,5 +309,20 @@ function xmldb_qtype_brickbuild_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026122434, 'qtype', 'brickbuild');
     }
 
+    if ($oldversion < 2026122435) {
+        // Grade axial slides fairly and render the 3D view on demand.
+        upgrade_plugin_savepoint(true, 2026122435, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122436) {
+        // Accept only a slight slide along an axle, not a whole stud out of place.
+        upgrade_plugin_savepoint(true, 2026122436, 'qtype', 'brickbuild');
+    }
+
+    if ($oldversion < 2026122437) {
+        // Mark the baseplate orientation and let the teacher shift the preview view.
+        upgrade_plugin_savepoint(true, 2026122437, 'qtype', 'brickbuild');
+    }
+
     return true;
 }

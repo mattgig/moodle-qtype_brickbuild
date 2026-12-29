@@ -99,6 +99,18 @@ final class render3d_test extends \advanced_testcase {
         $this->assertStringContainsString('<polygon', $svg);
     }
 
+    public function test_baseplate_shows_orientation_marker(): void {
+        [$model, $types] = $this->model_and_types();
+        $svg = render3d::render($model, $types, [4, 4], null, 'Marked baseplate');
+        foreach (['#455a64', '#ffc107', '#42a5f5', '#ff7043', '#ffffff', '#d32f2f'] as $colour) {
+            $this->assertStringContainsString('fill="' . $colour . '"', $svg);
+        }
+
+        $unmarked = render3d::render($model, $types, null, null, 'No baseplate');
+        $this->assertStringNotContainsString('#d32f2f', $unmarked);
+        $this->assertStringNotContainsString('#ffc107', $unmarked);
+    }
+
     public function test_empty_model_renders_nothing(): void {
         [$unused, $types] = $this->model_and_types();
         $this->assertSame('', render3d::render(new model3d(), $types, [4, 4], null, 'Empty'));

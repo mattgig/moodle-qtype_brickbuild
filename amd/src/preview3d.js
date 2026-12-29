@@ -866,6 +866,14 @@ export const init = (contextId) => {
             }
             showErrors(preview.bricks);
             previewMessage(preview.modelerror || '');
+            let view = null;
+            if (builder && builder.viewState) {
+                try {
+                    view = builder.viewState();
+                } catch {
+                    view = null;
+                }
+            }
             if (builder && builder.destroy) {
                 builder.destroy();
                 builder = null;
@@ -886,6 +894,9 @@ export const init = (contextId) => {
                 return;
             }
             config.designmode = true;
+            if (view) {
+                config.view = view;
+            }
             const root = el('div', 'brickbuild3d-preview');
             root.innerHTML = '<div class="brickbuild3d-stage" data-region="stage">'
                 + '<canvas data-region="view" class="brickbuild3d-canvas"></canvas>'
